@@ -256,3 +256,20 @@ def test_audit_filter_on_publish_and_unpublish_takes_the_agent_rows_too(pg):
         assert got("publish_refused") == ["publish_refused"]
         assert got("signin") == ["signin"]
     engine.dispose()
+
+
+def test_blocked_plugins_go_in_the_audit_log_once_the_database_is_up(pg):
+    """P2 logs each installed plugin the allowlist blocks at start; prepare() also writes a `plugin_blocked` row for
+    each once the database is up (server._audit_blocked_plugins)."""
+    from dockitchen import server
+    engine = db.init_engine(pg)
+    dbupgrade.upgrade(engine)
+    server._audit_blocked_plugins(engine, [])
+    server._audit_blocked_plugins(engine, [{"plugin": "ghost", "package": "dockitchen-ghost", "version": "0.1.0",
+                                            "reason": "not allowed on this server"}])
+    with Session(engine) as s:
+        got = list(s.scalars(select(AuditRecord).where(AuditRecord.action == "plugin_blocked")))
+    assert len(got) == 1 and got[0].account_id is None
+    assert got[0].fields == {"plugin": "ghost", "package": "dockitchen-ghost", "version": "0.1.0",
+                             "reason": "not allowed on this server"}
+    engine.dispose()

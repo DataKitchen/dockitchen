@@ -1,0 +1,14 @@
+# A host that limits requests: 429 with Retry-After, then the post is made.
+- request:
+    method: POST
+    url: https://blog.example.com/wp-json/wp/v2/posts
+  response:
+    status: 429
+    headers: {Retry-After: "2"}
+    json: {code: too_many_requests, message: Too many requests.}
+- request:
+    method: POST
+    url: https://blog.example.com/wp-json/wp/v2/posts
+  response:
+    status: 201
+    json: {id: 41, status: draft, slug: hello-wordpress, link: "https://blog.example.com/?p=41"}

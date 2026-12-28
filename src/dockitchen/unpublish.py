@@ -26,8 +26,9 @@ anything else is Refused with live_gate.UNPUBLISH_REFUSED.
 
 Which destination an entry belongs to: an entry is keyed `<publisher>[:<site or audience>][@<version>]` (engine/cli
 ._publish_step), so a destination matches an entry when its publisher and its `site` (or `audience`) setting give the
-same key; a command destination's entry (`kind: command`) is keyed by the destination's own name; an entry that
-records its destination (`target`) must name this one.
+same key; a command destination's entry (`kind: command`) is keyed by the destination's own name; a post in a service
+(`kind: service`, 0.7) by `<publisher>:<destination>` (service.key; a 0.7 pre-release used the first form); an entry
+that records its destination (`target`) must name this one.
 """
 from __future__ import annotations
 
@@ -118,8 +119,9 @@ def _read_defines(path: Path, anywhere: bool) -> bool:
     except (OSError, SyntaxError, ValueError):
         return False
     nodes = list(ast.walk(tree) if anywhere else tree.body)
+    names = ("unpublish", "take_down") if anywhere else ("unpublish",)   # take_down: a ServiceDestination's (0.7 P3)
     for n in nodes:
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "unpublish":
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names:
             return True
         if isinstance(n, ast.ImportFrom) and any((a.asname or a.name) == "unpublish" for a in n.names):
             return True         # `from helpers import unpublish`: brought in, still the module's own
@@ -134,12 +136,11 @@ def capable(publisher: str, settings: dict) -> bool:
     """Can destination `publisher` unpublish with these settings? Decided without loading a workspace's or pack's code
     (a publisher file is read as text)."""
     from dockitchen.publishers.base import can_unpublish
-    from dockitchen.workspace import current
+    from dockitchen.publishers import map_entry
     try:
-        s = current()
-        known = dict(s.publishers) if s is not None else {}
-        if publisher in known:
-            return _defines(Path(known[publisher]), anywhere=False)
+        path = map_entry(publisher)          # a map entry named like a built-in is never used (decision B)
+        if path is not None:
+            return _defines(path, anywhere=False)
         from dockitchen.plugins import registry
         obj = registry.find("destination", publisher).obj
         if isinstance(obj, dict):           # a `plugins:` manifest: its module, as text
@@ -153,12 +154,16 @@ def capable(publisher: str, settings: dict) -> bool:
 def entries(doc: str, target: str, publisher: str, settings: dict, recs: dict | None = None) -> list[tuple[str, dict]]:
     """The live published.json entries of `doc` that destination `target` published, newest first."""
     want = site_key(publisher, settings)
+    post = f"{publisher}:{target}" if target != publisher else publisher    # a post in a service (service.key)
     out = []
     for key, rec in live(_read(doc) if recs is None else recs).items():
         if not isinstance(rec, dict):
             continue
         base = str(key).split("@", 1)[0]
-        mine = base == target if rec.get("kind") == "command" else base == want     # a command's is keyed by its name
+        if rec.get("kind") == "command":
+            mine = base == target       # a command's is keyed by its name
+        else:
+            mine = base == want or (rec.get("kind") == "service" and base == post)
         if not mine:
             continue
         named = rec.get("target") or rec.get("destination")
@@ -289,7 +294,8 @@ def run(doc: str, target: str, head: str | None = None) -> dict:
     # Another live entry for the same destination that names the same post file (two versions published to one post)
     # is down too, so it is marked in the same write: leaving it live would show a page that is gone as Published.
     twins = [k for k, o in found_all if k != key and _same_file(o, rec)]
-    landed = {k: r[k] for k in ("pushed", "site_commit", "branch", "note", "local", "title") if k in r}
+    landed = {k: r[k] for k in ("pushed", "site_commit", "branch", "note", "local", "title", "live_in_service")
+              if k in r}      # live_in_service: recorded as a draft, live in the service (a server audits it live)
     from dockitchen import live_gate
     who = live_gate.agent()         # an agent's unpublish names it and its person (0.6.5)
     try:
@@ -309,9 +315,14 @@ def run(doc: str, target: str, head: str | None = None) -> dict:
 def _person_for_a_live_post(doc: str, label: str, recs: list[dict]) -> None:
     """With `publish: agents_live: false` (live_gate.py, 0.6.2), agents never take a live post down: Refused unless a
     person asked (the app's button, or a yes at the terminal's prompt). A draft (an agent's own publish) may be taken
-    down by anyone. With `agents_live` (the default, 0.6.5) anyone may."""
+    down by anyone. With `agents_live` (the default, 0.6.5) anyone may; a person at a terminal is asked first (0.7;
+    `--yes` answers for a script)."""
     from dockitchen import live_gate
-    if all(r.get("draft") is True for r in recs) or live_gate.agents_live():
+    if all(r.get("draft") is True for r in recs):
+        return
+    if live_gate.agents_live():
+        if live_gate.at_terminal() and not live_gate.confirm(f"Take {doc} off {label}? It is live there."):
+            raise Refused(live_gate.DECLINED_TAKEDOWN)
         return
     if not live_gate.person(f"Take {doc} off {label}? It is live there."):
         raise Refused(live_gate.UNPUBLISH_REFUSED)

@@ -9,6 +9,8 @@ outside service points at something on this machine, which this script starts in
 
 - an OpenAI-compatible HTTP stand-in (for the litellm backend: OpenAI, Gemini and every other litellm provider),
 - a receiver that saves what it is sent (the webhook destination, and the Slack and webhook notification rules),
+- WordPress and Ghost stand-ins that answer from DocKitchen's recorded tapes (the built-in wordpress destination, and
+  the dockitchen-ghost plugin, pip-installed from plugins/dockitchen-ghost into a folder in the temp dir),
 - a bare git repo (the website destination's site repo, pushed by the publish queue),
 - a fake `codex` program on PATH (the codex-cli backend),
 - folders (the file, command and local-site destinations).
@@ -27,6 +29,7 @@ when any was skipped), else 0. `docs/how-to/run-the-plugin-samples.md` says more
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import importlib.util
 import json
@@ -58,6 +61,17 @@ DUMMY_OPENAI_KEY = "samples-dummy-key-not-real"     # litellm's OpenAI client wa
 SLACK_TOKEN = "T0SAMPLES/B0SAMPLES/samplesSlackToken42"
 HOOK_TOKEN = "samplesHookToken42"
 TIMEOUT = 900       # seconds for one command; a real model's draft takes well under a minute
+# The made-up keys the tape stand-ins expect: the WordPress tapes' application password (user `editor`), and a Ghost
+# Admin API key in Ghost's `<id>:<hex secret>` shape. Neither is real.
+WP_TAPES = REPO / "tests" / "tapes" / "wordpress"
+WP_PASSWORD = "abcd efgh ijkl mnop qrst uvwx"      # gitleaks:allow (the tapes' made-up test password)
+GHOST_PACKAGE = REPO / "plugins" / "dockitchen-ghost"
+GHOST_TAPES = GHOST_PACKAGE / "src" / "dockitchen_ghost" / "tapes"
+GHOST_KEY = "5a3e1e5a3e1e5a3e1e5a3e1e:" + "0123456789abcdef" * 4      # gitleaks:allow (made up)
+# The tapes the stand-ins answer from: the good answers (a publish with an image, an update, an unpublish), in order;
+# the first entry for a method and path wins, so a tape of a failure is never one of these.
+WP_TAPE_NAMES = ("publish_draft_with_image", "update_live", "unpublish_trash")
+GHOST_TAPE_NAMES = ("publish", "update", "unpublish")
 
 FAKE_DRAFT = ("<text># Keep a decision log\n\n"
               "Small teams forget why they chose what they chose. A decision log fixes that.\n\n"
@@ -157,6 +171,88 @@ class StandIns:
         return [body for path, body in self.hooks if path.startswith(prefix)]
 
 
+class TapeStandIn:
+    """A local stand-in for a web service, answering from recorded-HTTP tapes (dockitchen.testing.recorded's format).
+    A request gets the answer of the first tape entry with its method and path (the query and body are not matched,
+    so any document publishes); the tape's host in an answer becomes the stand-in's address. `auth` checks the
+    Authorization header: a request whose header does not pass gets 401. Every request is kept in `seen`."""
+
+    def __init__(self, tapes: list[Path], tape_host: str, auth=None):
+        from urllib.parse import urlsplit
+        self.routes: dict[tuple[str, str], dict] = {}
+        for tape in tapes:
+            for e in yaml.safe_load(tape.read_text(encoding="utf-8")) or []:
+                req = e["request"]
+                self.routes.setdefault((req["method"].upper(), urlsplit(req["url"]).path), e["response"])
+        self.tape_host, self.auth = tape_host.rstrip("/"), auth
+        self.seen: list[dict] = []
+        stand_in = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def _do(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                path = urlsplit(self.path).path
+                stand_in.seen.append({"method": self.command, "path": self.path, "body": body,
+                                      "auth": self.headers.get("Authorization") or ""})
+                if stand_in.auth and not stand_in.auth(self.headers.get("Authorization") or ""):
+                    return self._send(401, {"message": "the stand-in did not get the expected key"})
+                resp = stand_in.routes.get((self.command, path))
+                if resp is None:
+                    return self._send(404, {"message": f"not on the tape: {self.command} {path}"})
+                obj = json.loads(json.dumps(resp.get("json", {})).replace(stand_in.tape_host, stand_in.url))
+                self._send(int(resp.get("status", 200)), obj)
+
+            do_GET = do_POST = do_PUT = do_DELETE = _do
+
+            def _send(self, status: int, obj) -> None:
+                raw = json.dumps(obj).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def __enter__(self) -> TapeStandIn:
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def install_ghost(target: Path, env: dict) -> Path:
+    """pip-install plugins/dockitchen-ghost (not editable, as a user gets it) into `target`, a folder the Ghost
+    sample's commands put on PYTHONPATH, so the real environment is never changed. Skip when no installer works."""
+    if (target / "dockitchen_ghost").is_dir():
+        return target
+    tries = []
+    if shutil.which("uv"):
+        tries.append(["uv", "pip", "install", "-q", "--no-deps", "--python", sys.executable, "--target", str(target),
+                      str(GHOST_PACKAGE)])
+    if importlib.util.find_spec("pip") is not None:
+        tries.append([sys.executable, "-m", "pip", "install", "-q", "--no-deps", "--target", str(target),
+                      str(GHOST_PACKAGE)])
+    if not tries:
+        raise Skip("neither uv nor pip is here to install plugins/dockitchen-ghost into the temp folder")
+    errors = []
+    for cmd in tries:
+        p = subprocess.run(cmd, env={k: v for k, v in env.items() if k != "PYTHONPATH"}, capture_output=True,
+                           text=True, encoding="utf-8", timeout=TIMEOUT)
+        if p.returncode == 0 and (target / "dockitchen_ghost").is_dir():
+            return target
+        errors.append(f"{cmd[0]}: {tail(p.stdout + p.stderr, 2)}")
+    raise Skip("could not install plugins/dockitchen-ghost into the temp folder (it builds with hatchling, which "
+               "needs the network the first time): " + "; ".join(errors))
+
+
 FAKE_CODEX = '''#!{python}
 """A fake `codex` for the samples: answers `codex exec ... --output-last-message FILE -` with a canned draft."""
 import sys
@@ -252,8 +348,10 @@ def need(cond, message: str) -> None:
 class Pass:
     """The samples workspace copied into `tmp/<label>/ws`, run with `model` behind its drafts."""
 
-    def __init__(self, label: str, model: str, base: Path, stand_ins: StandIns):
+    def __init__(self, label: str, model: str, base: Path, stand_ins: StandIns, wp: TapeStandIn | None = None,
+                 ghost: TapeStandIn | None = None):
         self.label, self.model, self.si = label, model, stand_ins
+        self.si_wp, self.si_ghost, self.base = wp, ghost, base
         self.tmp = base / label
         self.ws = self.tmp / "ws"
         self.remote = self.tmp / "site-remote.git"
@@ -272,6 +370,8 @@ class Pass:
             # each pass has its own paths on the receiver, so a pass counts only what it sent
             "SAMPLES_SLACK_HOOK": f"{stand_ins.url}/hooks/{label}/slack/{SLACK_TOKEN}",
             "SAMPLES_WEBHOOK_HOOK": f"{stand_ins.url}/hooks/{label}/notify/{HOOK_TOKEN}",
+            "PUBLISH_SAMPLES_WORDPRESS": WP_PASSWORD,
+            "PUBLISH_SAMPLES_GHOST": GHOST_KEY,
         }
         self.env = isolated_env(self.tmp, extra)
         self.env["PATH"] = str(self.bin) + os.pathsep + self.env.get("PATH", "")
@@ -301,6 +401,12 @@ class Pass:
         d = yaml.safe_load(dest.read_text())
         d["settings"]["url"] = f"{self.si.url}/hooks/{self.label}/destination"
         dest.write_text(yaml.safe_dump(d, sort_keys=False))
+        # the WordPress destination goes to its tape stand-in, with the tapes' made-up application password
+        if self.si_wp is not None:
+            dest = self.ws / "destinations" / "wordpress.yaml"
+            d = yaml.safe_load(dest.read_text())
+            d["settings"]["url"] = self.si_wp.url + "/"
+            dest.write_text(yaml.safe_dump(d, sort_keys=False))
         git(self.ws, "init", "-q", "-b", "main", env=self.env)
         git(self.ws, "add", "-A", env=self.env)
         git(self.ws, "commit", "-q", "-m", "The plugin samples workspace", env=self.env)
@@ -452,6 +558,69 @@ class Pass:
         sha = git(self.tmp, "--git-dir", str(self.remote), "rev-parse", "--short", "main", env=self.env).strip()
         return f"the publish queue committed site/pages/{DOC}.md and pushed it to the bare repo (main at {sha})"
 
+    def dest_wordpress(self) -> str:
+        if self.si_wp is None:
+            raise Skip("no WordPress stand-in in this run")
+        before = len(self.si_wp.seen)
+        rec = self.publish("wordpress")
+        seen = self.si_wp.seen[before:]
+        posts = [r for r in seen if r["method"] == "POST" and r["path"].endswith("/wp/v2/posts")]
+        need(posts, f"the WordPress stand-in got no post: {[(r['method'], r['path']) for r in seen]}")
+        sent = json.loads(posts[-1]["body"])
+        need(sent.get("status") == "draft" and sent.get("content"), f"the post is not a draft with content: {sent}")
+        need(rec.get("service") == "WordPress" and "action=edit" in (rec.get("draft_url") or ""),
+             f"the result has no WordPress post: {rec}")
+        entry = self._service_entry("WordPress")
+        need(WP_PASSWORD not in json.dumps([rec, entry]), "a record holds the application password")
+        media = [r for r in seen if r["path"].endswith("/wp/v2/media")]
+        return (f"a draft post {entry['id']} on the WordPress stand-in (tests/tapes/wordpress), "
+                f"{len(media)} image(s) uploaded; its editor link in published.json")
+
+    def _service_entry(self, service: str) -> dict:
+        """published.json's record of the document's post in `service` (a destination built on the base)."""
+        pub = json.loads((self.ws / "docs" / DOC / "published.json").read_text(encoding="utf-8"))
+        found = [e for e in pub.values() if isinstance(e, dict) and e.get("kind") == "service"
+                 and e.get("service") == service and e.get("id")]
+        need(found, f"published.json keeps no {service} post: {sorted(pub)}")
+        return found[-1]
+
+    def dest_ghost(self) -> str:
+        if self.si_ghost is None:
+            raise Skip("no Ghost stand-in in this run (dockitchen-ghost not tried)")
+        site = install_ghost(self.base / "ghost-site", self.env)
+        env = {**self.env, "PYTHONPATH": str(site) + os.pathsep + self.env.get("PYTHONPATH", "")}
+        p = subprocess.run([sys.executable, "-m", "dockitchen", "plugins", "--json"], cwd=self.ws, env=env,
+                           capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT)
+        try:
+            listed = json.loads(p.stdout).get("plugins", [])
+        except ValueError:
+            listed = []
+        need(any(x.get("name") == "ghost" and x.get("kind") == "destination" and x.get("allowed") for x in listed),
+             f"dockitchen plugins does not list the installed ghost destination: {tail(p.stdout + p.stderr)}")
+        dest = self.ws / "destinations" / "ghost.yaml"         # in the copy only: samples/ has no Ghost
+        dest.write_text(yaml.safe_dump({"name": "ghost", "label": "Ghost (local stand-in)", "runs": "local",
+                                        "how": "ghost", "settings": {"url": self.si_ghost.url,
+                                                                     "secret": "PUBLISH_SAMPLES_GHOST"}},
+                                       sort_keys=False))
+        tpl = self.ws / "templates" / "sample" / "template.yaml"
+        t = yaml.safe_load(tpl.read_text())
+        t["destinations"] = [*t["destinations"], "ghost"]
+        tpl.write_text(yaml.safe_dump(t, sort_keys=False))
+        before = len(self.si_ghost.seen)
+        res = dk(env, self.ws, "publish", DOC, "--to", "ghost")
+        rec = res.get("record") or {}
+        need(rec.get("status") == "done", f"publish to ghost did not finish: {tail(res['_out'])}")
+        seen = self.si_ghost.seen[before:]
+        posts = [r for r in seen if r["method"] == "POST" and "/ghost/api/admin/posts/" in r["path"]]
+        need(posts, f"the Ghost stand-in got no post: {[(r['method'], r['path']) for r in seen]}")
+        need(posts[-1]["auth"].startswith("Ghost ") and GHOST_KEY.split(":")[1] not in posts[-1]["auth"],
+             "the post was not sent with a Ghost token")
+        need(rec.get("service") == "Ghost" and rec.get("draft") is True, f"no Ghost draft: {rec}")
+        entry = self._service_entry("Ghost")
+        need(not any(part in json.dumps([rec, entry]) for part in GHOST_KEY.split(":")),
+             "a record holds part of the key")
+        return f"the pip-installed dockitchen-ghost made draft {entry['id']} on the Ghost stand-in (its own tapes)"
+
     def _no_secret(self, bodies: list[dict]) -> None:
         raw = json.dumps(bodies)
         for bad in (self.si.url, SLACK_TOKEN, HOOK_TOKEN, "samplesSlackToken42", "/hooks/"):
@@ -494,8 +663,9 @@ class Pass:
         return "a job_failed alert reached the Slack and webhook rules; no URL, token or password in it"
 
 
-def run_pass(report: Report, label: str, base: Path, si: StandIns, once: bool) -> None:
-    p = Pass(label, MODELS[label], base, si)
+def run_pass(report: Report, label: str, base: Path, si: StandIns, once: bool, wp: TapeStandIn | None = None,
+             ghost: TapeStandIn | None = None) -> None:
+    p = Pass(label, MODELS[label], base, si, wp, ghost)
     tag = f"[{label}]"
     if not run_sample(report, f"{tag} setup: samples workspace, bare repo, approvals", p.setup):
         return
@@ -514,6 +684,8 @@ def run_pass(report: Report, label: str, base: Path, si: StandIns, once: bool) -
     run_sample(report, f"{tag} destination webhook (local receiver)", p.dest_webhook)
     run_sample(report, f"{tag} destination command (script to a folder)", p.dest_command)
     run_sample(report, f"{tag} destination website (publish queue, bare git repo)", p.dest_website)
+    run_sample(report, f"{tag} destination wordpress (tape stand-in)", p.dest_wordpress)
+    run_sample(report, f"{tag} destination ghost plugin, pip-installed (tape stand-in)", p.dest_ghost)
     run_sample(report, f"{tag} notification slack rule", p.notify_slack)
     run_sample(report, f"{tag} notification webhook rule", p.notify_webhook)
     if once:
@@ -648,10 +820,14 @@ def run(models: list[str], demo: Path | None = None, doc: str | None = None, kee
     report = Report(out=out)
     base = Path(tempfile.mkdtemp(prefix="dockitchen-samples-"))
     try:
-        with StandIns() as si:
+        wp_auth = "Basic " + base64.b64encode(f"editor:{WP_PASSWORD}".encode()).decode()
+        with StandIns() as si, \
+                TapeStandIn([WP_TAPES / f"{t}.yaml" for t in WP_TAPE_NAMES], "https://blog.example.com", auth=wp_auth.__eq__) as wp, \
+                TapeStandIn([GHOST_TAPES / f"{t}.yaml" for t in GHOST_TAPE_NAMES], "https://ghost.example.com",
+                            auth=lambda h: h.startswith("Ghost ")) as ghost:
             print(f"stand-ins at {si.url}; temp folder {base}", file=out or sys.stdout, flush=True)
             for i, label in enumerate(models):
-                run_pass(report, label, base, si, once=i == 0)
+                run_pass(report, label, base, si, once=i == 0, wp=wp, ghost=ghost)
             if demo is not None:
                 demo_blog(report, demo, base, doc)
     finally:

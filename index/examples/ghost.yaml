@@ -1,0 +1,12 @@
+# An example plugin entry. Copy it to entries/<name>.yaml and change every value.
+kind: plugin
+name: ghost
+summary: Publish documents to a Ghost site, as a draft by default.
+licence: Apache-2.0
+maintainer: your-handle
+contact: https://github.com/your-handle/dockitchen-ghost/issues
+tags: [ghost, blog, destination]
+package: dockitchen-ghost          # the PyPI name: pip install dockitchen-ghost
+source: https://github.com/your-handle/dockitchen-ghost
+plugin_kinds: [destination]
+api: ">=1,<2"

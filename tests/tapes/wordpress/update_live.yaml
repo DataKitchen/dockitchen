@@ -1,0 +1,19 @@
+# Publishing again, live this time, over post 41: the image did not change, so it is not uploaded again.
+- request:
+    method: GET
+    url: https://blog.example.com/wp-json/wp/v2/posts/41?context=edit
+  response:
+    status: 200
+    json: {id: 41, status: draft, slug: hello-wordpress, link: "https://blog.example.com/?p=41"}
+- request:
+    method: POST
+    url: https://blog.example.com/wp-json/wp/v2/posts/41
+    json:
+      title: Hello WordPress
+      slug: hello-wordpress
+      status: publish
+      excerpt: Short
+      content: "<p>A first paragraph.</p>\n<figure><img src=\"https://blog.example.com/wp-content/uploads/2026/12/hero.png\" alt=\"A hero\"></figure>\n<h2>More</h2>\n<p>The end.</p>\n"
+  response:
+    status: 200
+    json: {id: 41, status: publish, slug: hello-wordpress, link: "https://blog.example.com/2026/12/27/hello-wordpress/"}

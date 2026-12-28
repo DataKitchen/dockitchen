@@ -221,6 +221,17 @@ Exit 0 for no hits and 1 for hits. Exit 2, with a one-line message, for: no word
 an allow pattern that matches everything (such as `.*`), a words or allow file that is unreadable or not UTF-8, an
 invalid regex, a root that is not a git repository, or a failing git command.
 
+`dockitchen leaks --path <folder> [--words-file F] [--allow-file F]` scans every file under a folder instead (no git
+needed; `.git` is skipped, a symlink is never followed). On top of the words it looks for built-in patterns: an email
+address (not at `example.com`, `example.org`, `example.net` or `localhost`, and not `git@`), an internal host name
+(`*.internal`, `*.corp`, `*.intranet`, `*.lan`, `*.local`, `*.home.arpa`) or private address (10.x, 172.16-31.x,
+192.168.x, 127.x, 169.254.x, and IPv6 `fc00::/7` and `fe80::/10`), and the shapes of common keys and private keys
+(Stripe `sk_live_` and `rk_live_` keys, JWTs and Slack webhook URLs among them). A key's hit shows only its first
+characters (`key: sk-ab…`). With `--path` the words are optional: with none set, only
+the built-in patterns run and a warning says so. The allow file defaults to `<folder>/.leaks-allow`.
+[`pack new`](#dockitchen-pack-new) and [`pack share`](#dockitchen-pack-share) run it on a pack before saving or
+pushing it.
+
 ### `dockitchen check-replay`
 
 `dockitchen check-replay [<doc>...] [--json]` replays every recorded step of a document with no model, so a repo's
@@ -293,6 +304,19 @@ type, anything else is a string. Without `--set` the step records no parameters.
 Then `dockitchen run <doc> <step>` runs it; the plugin sees the document, the target and the note, and returns a new
 document. Use `--unreproducible` when the plugin reads something outside the workspace: replay and `check-replay` then
 reuse its last output.
+
+### `dockitchen add <doc> edit --scope paragraphs` (a batch edit)
+
+`dockitchen add <doc> edit --scope paragraphs --body-file edits.yaml [--after STEP]` adds one `edit` step that changes
+several paragraphs or images at once, with no model call (0.7). The file is `edits:`, a list of `{target, text}`: each
+`target` a paragraph (`p3`) or an image (`img:hero`, `img:hero.caption`), each `text` its new text, as a single
+`--scope paragraph` (or `image`) edit would take it. Each target is checked against the parent's document and pinned with
+its own base; the step's `target:` is the targets joined by commas (`p3,p7,img:hero`). A target that is not in the
+document, a target named twice (an image and its caption count as one), a heading or the title, no entries, or more than
+50 are refused (exit 2) and nothing is written. Then `dockitchen run <doc> <step>` applies them all in one run. When a
+replay finds that any target changed underneath the step, it stops as an edit conflict naming every changed target;
+`keep-edit` re-pins every entry, `edit-to-revise` turns the batch into a revise of the whole document, and `retarget` is
+refused. The MCP tool `edit_many` makes this step.
 
 ### `dockitchen add-image`
 
@@ -487,18 +511,33 @@ its label (shown on the canvas) without a `--version-set`; a plain string still 
 ### `dockitchen comment add`
 
 `dockitchen comment add <doc> (--body TEXT | --body-file FILE) [--step ID] [--target ID] [--quote TEXT] [--request
---assign NAME ... [--due YYYY-MM-DD]]` leaves a comment on a document and commits its file,
+--assign NAME ... [--due YYYY-MM-DD] [--review --to DEST [--set key=value]... [--reviewer-name TEXT]]]` leaves a comment on a document and commits its file,
 `<docs>/<doc>/comments/<id>.yaml`. `--step` defaults to the step `main` shows; `--target` is an element id such as
 `p3`; `--quote` (at most 500 characters) is the words it is about. With `--request` the comment asks someone to act
-(`--assign`, repeatable, is then required). `@name` in the body mentions a person. It prints
+(`--assign`, repeatable, is then required). With `--review` too (0.7) it asks one person, not the author, to review the
+document before it is published live to `--to` (with the publish settings `--set`, which the yes covers): on a team
+server nothing is published live until they accept it or the author cancels; one review request may be open per
+document. See [Ask for a human review](../how-to/ask-for-a-human-review.md). `@name` in the body mentions a person. It prints
 `comment <id> on <doc> (<step>)`; `--json` puts `comment` (the file's keys) and `commit`. See
 [comment and claim](../how-to/comment-and-claim.md).
 
 ### `dockitchen comment list`
 
-`dockitchen comment list [<doc>] [--all | --resolved] [--assigned-to NAME] [--requests] [--json]` prints one line per
+`dockitchen comment list [<doc>] [--all | --resolved] [--assigned-to NAME|me] [--requests] [--reviews] [--json]` (`--reviews`: review requests only; `me`: the person running it) prints one line per
 comment: `<id>  <doc>  <step>  <kind>  <status>  <author>: <first 60 characters of the text>`. Open comments only, unless `--all` or
 `--resolved`. `no open comments` when there are none. `--json` puts `comments`.
+
+### `dockitchen human-review`
+
+`dockitchen human-review <doc> <id> accept|changes|cancel|move [--version STEP] [--note TEXT | --note-file FILE]
+[--reviewer NAME [--reviewer-name TEXT]]` (0.7) answers a review request (`comment add --review`). `accept` and
+`changes` need `--version`, the document's `main` step the reviewer read (a document that moved on since is refused):
+they add a `human-review` step after `main`, holding the answer and what the yes covers (the text, its image files,
+the title and publish settings, the destination), move `main` to it and resolve the request. `changes` needs a note,
+which also becomes an open comment on the draft. The author of the request can't accept or ask for changes; on a team
+server only a person in the web app can (MCP never). `cancel` and `move` (ask `--reviewer` instead) are for the author
+only. A `human-review` step is never added with `add`, run with `run`, replayed or counted stale. `--json` puts
+`comment`, `answer` and, for accept and changes, `step` (and `change_comment`).
 
 ### `dockitchen comment reply`
 
@@ -735,24 +774,193 @@ the environment, and nothing prints an environment value.
 
 ### `dockitchen plugins`
 
-`dockitchen plugins [--json]` lists the backend, step and destination plugins that won, one `<kind> <name> <source>`
-line each (`bundled`, `entry-point:<package>`, `pack:<path>` or `workspace:<path>`). A `shadowed:` block lists plugins
-that lost to a higher one of the same kind and name, and a `refused:` block lists plugins that failed to load, with the
-reason. Precedence: workspace, then pack, then entry point, then bundled. A destination named in the older
-`publishers:` map wins over all of them and is listed with the source `publishers:<path>`; the plugin it beats is
-listed under `shadowed:`. `--json` prints `{plugins, shadowed, refused}`. See [the plugin API](plugin-api.md).
+`dockitchen plugins [--config FILE] [--json]` lists the plugins of every kind (backend, step, destination,
+image_maker, notifier) that won, one `<kind> <name> <source>  (allowed: <why>)` line each (`bundled`,
+`entry-point:<package>`, `pack:<path>` or `workspace:<path>`; why it may run: built in, named in the server's
+`plugins.allow`, installed with no allowlist, or workspace code under `code_approval`). A `shadowed:` block lists
+plugins that lost to a higher one of the same kind and name, a `blocked:` block lists installed plugins the server's
+allowlist stops (never imported), and a `refused:` block lists plugins that failed to load or clashed with a built-in,
+with the reason. A built-in always wins a name clash; among the rest, workspace, then pack, then entry point. A
+destination named in the older `publishers:` map wins over a plugin at publish time and is listed with the source
+`publishers:<path>`; the registry plugin it beats is listed under `shadowed:`. A map entry named like a built-in
+destination is refused (listed under `refused:`, "rename it"; 0.7): the built-in is used, and a publish to it warns. `--config` judges installed plugins by
+that server config's `plugins: allow:` (exit 2 when the config is bad). `--json` prints
+`{plugins, shadowed, blocked, refused}`; a plugin row has `kind`, `name`, `source`, `api_version`, `api` (the plugin
+API range it declared), `allowed` and `why`. See [the plugin API](plugin-api.md).
 
 ### `dockitchen plugin check`
 
-`dockitchen plugin check <name> [--kind backend|step|destination]` runs a plugin against its contract: no model or
-network call. It prints each problem and exits 1, or prints `plugin <name>: ok` and exits 0. A `note:` line says what
-could not be exercised (a destination with no contract settings cannot have its dry run checked); a note is not a
-failure. Without `--kind` it checks every kind that has a plugin of that name.
+`dockitchen plugin check <name> [--kind backend|step|destination|image_maker|notifier]` runs a plugin against its
+contract, with no model call. It prints each problem and exits 1, or prints `plugin <name>: ok` and exits 0. A
+`note:` line says what could not be exercised (a destination with no contract settings cannot have its dry run
+checked; an installed image maker's `generate` is not run); a note is not a failure. Without `--kind` it checks every
+kind that has a plugin of that name. The backend, destination, image maker and notifier checks run in this process
+inside an empty recorded-HTTP replay, building the plugin included: one that sends a request, connects a socket or
+looks up a host name fails. A step is different: checking it runs its command as a subprocess, which is not
+sandboxed and can reach the network or the disk like any program you run, so it asks for approval first like a run.
+A destination that gives `CONTRACT_TAPE` also has one real publish run against that recorded-HTTP
+tape (see [the plugin API](plugin-api.md#recorded-http)).
+
+### `dockitchen plugin new`
+
+`dockitchen plugin new <kind> <name> [--dir FOLDER]` makes a starter package for a plugin of any kind (`backend`,
+`step`, `destination`, `image_maker`, `notifier`): the package `dockitchen-<name>` (import name `dockitchen_<name>`,
+hyphens as underscores) in `./dockitchen-<name>`, or in `FOLDER`, which must not exist or must be empty. `<name>` is
+lowercase letters, digits and single hyphens, starting with a letter. The package has a `pyproject.toml` with the
+`dockitchen.plugins` entry point, `src/dockitchen_<name>/plugin.py` with a small working plugin, a `plugin.yaml`
+manifest for a step or a destination, `tests/test_plugin.py` (the contract check and a test of what it does; a
+destination's runs against a recorded-HTTP tape), a README, a `.gitignore` and `.github/workflows/ci.yml`, which tests
+every push and publishes a `v*` tag to PyPI with trusted publishing. After `pip install -e ".[test]"` it passes its
+own tests and `dockitchen plugin check <name>`. It prints the next steps and exits 0, or exits 2 for a bad name or a
+folder in use, writing nothing. See [Write and share a plugin](../how-to/write-and-share-a-plugin.md).
+
+### `dockitchen pack check`
+
+`dockitchen pack check <path>` runs the pack rules on a pack folder before it is shared: the allowlist of file types
+and paths, `dockitchen.pack.yaml` (its `format`, schema and `requires`), the contents list against the files, each
+template's keys and parts, each reviewer's header (no `web:`, no `model:`, a built-in `engine:`), and the size and
+file-count limits. It prints every problem, one per line naming its file, and exits 1; or prints `pack <name>: ok`
+and exits 0. Nothing is fetched, run or changed. `--json` prints `{path, name, ok, problems}`. See
+[the pack file](pack-file.md).
+
+### `dockitchen pack new`
+
+`dockitchen pack new <name> --from <item>... [--summary TEXT | --summary-file F] [--licence ID] [--maintainer HANDLE]
+[--tags a,b] [--force] [--dry-run] [--words-file F]` makes a pack folder, `<workspace>/packs/<name>/`, from the
+workspace's own items. An item is `voices/<name>`, `reviewers/<name>`, `judges/<name>`, `rubrics/<name>`,
+`illustrators/<name>` or `templates/<name>`. It copies each item's files as a pack lays them out (a voice's `SKILL.md`
+and the Markdown beside it; a template's `template.yaml`, the Markdown in its folder and the `_shared/` parts it names),
+takes out what a pack can't hold and lists each thing as `took out: ...` (a voice's `check.py`, a reviewer's `web:` and
+`model:` lines, a template's `image_maker`, a destination's settings, any key the allowlist refuses), and writes
+`dockitchen.pack.yaml` (`format: 1`; licence CC-BY-4.0 unless `--licence` names another; maintainer from git's
+`github.user`, else your user name), a `README.md` and a `LICENSE`. A template's names for items the pack holds get the
+pack's prefix (`reviewers/editor` becomes `<name>:reviewers/editor`); a name of something it doesn't hold stays, and a
+`note:` says the workspace that adds the pack must have it.
+
+Before anything is saved, [`dockitchen leaks --path`](#dockitchen-leaks) runs on the folder (the leak words, if any:
+`--words-file`, else `$DOCKITCHEN_LEAK_WORDS` and the workspace's `.leaks-words` file, one regex per line in the same
+format; the workspace's `.leaks-allow`; and the built-in patterns for emails, internal hosts and keys), then
+[`pack check`](#dockitchen-pack-check). A hit or a problem prints `leak: ...` or `problem: ...` and `not saved`, and
+exits 1; fix it in the workspace's item and run it again. Otherwise the folder is saved and committed, and it exits 0.
+`--dry-run` shows the same and saves nothing. An existing pack folder needs `--force`, which keeps its `README.md` and
+`LICENSE`. Exit 2 for a bad name or an item that isn't there. `--json` prints `{name, folder, files, took_out, notes,
+leaks, problems, ok, saved, commit}`. In the app, **Save as pack…** on a voice, reviewer or template does the same: tick
+what goes in, **Check**, then **Save pack**.
+
+### `dockitchen pack share`
+
+`dockitchen pack share <name> [--repo URL] [--tag vX.Y.Z] [--branch B] [--list [--pr]] [--contact C]
+[--index OWNER/REPO]` pushes a pack this workspace made to a git repo you own, and tags it. It uses the git login you
+already have (an SSH key, or git's credential helper; `gh auth setup-git` sets one up for GitHub); git never prompts,
+so a missing login is an error that says so. `--repo` is an https or SSH URL (never `http://` or `git://`, and never
+one with a token in it) and is needed the first time; later shares remember it.
+
+It runs `pack check` and `leaks --path` on the folder again; a problem prints `problem: ...` and `not shared: nothing
+was pushed`, and exits 1. The repo must be empty or hold this same pack: a repo with other files is refused, so a
+share never overwrites something else. The pack's files replace the repo's (its dot files, such as `.github/`, stay),
+in one commit with an annotated tag: `--tag`, else the next minor version after the repo's newest `vX.Y.Z` tag
+(`v1.0.0` the first time). A tag the repo has is refused, and so is a share with nothing changed unless `--tag` names
+a new tag. The branch and the tag are pushed together. `packs/<name>/.share.yaml` records the repo, branch, tag,
+commit, who and when, and is committed; dot files are never part of the shared pack.
+
+`--list` prepares the pack's entry for the public index, `entries/<name>.yaml` in `DataKitchen/dockitchen-index`
+(kind, name, repo as an https address, licence, summary, maintainer, tags, contact), prints it and keeps it in
+`packs/<name>/.index-entry.yaml`. The index needs a contact, an email address or an https URL: `--contact` gives it,
+and defaults to the repo's issues page. When the repo has no https address, a terminal asks for one; otherwise the
+share stops (exit 2) before anything is pushed. On a terminal it then asks whether to open the pull request; `--pr` opens it without asking. The pull request is opened with `gh`: it forks the index, pushes a
+branch that adds the entry to your fork, and runs `gh pr create`. People who add the pack get your later tags as
+updates, with no change to the index. `--json` prints `{name, repo, branch, tag, commit, changed, record_commit,
+entry, entry_path, pr, notes, problems}`. In the app, **Share pack…** does the same on a laptop or a single-user
+server; a team server's git login isn't yours, so there it shows the command to run on your own computer.
+
+### `dockitchen pack add`
+
+`dockitchen pack add <source> [--ref <tag>] [--name <name>] [--commit <sha>] [--yes]` fetches a pack and prints its
+preview: the source, ref and commit, its summary, licence and maintainer, every file with its size, the names it adds
+to the pickers (`seo:reviewers/seo-editor`) and any warning (`not from an index` for a pack added by URL). `<source>`
+is an `https://` or ssh git URL, a local folder's full path, or a pack's index name (when an index is there):
+`<index>:<name>` names one index's, and a bare name that more than one index lists is refused until you name the index
+(the workspace's and org pack's indexes are searched before the public one). Without `--ref` it takes the author's
+newest version tag (`v1.2.0`, `1.3`), or the default branch when there is none. `--ref` must be one of the repo's own
+tags or branches (`v1.2.0`, `main`, `refs/tags/...`, `refs/heads/...`) or a commit one of them points to: a pull
+request's ref (`pull/...`, `refs/pull/...`) or a commit no tag or branch names is refused; `pack update` and
+`pack request` follow the same rule. The name is the one the pack's `dockitchen.pack.yaml` gives (`--name` insists on
+one). Then it asks `Add pack <name>? [y/N]`. `--yes` says yes after the preview has been read, but only on a terminal:
+with no terminal (an agent's shell, a script) it is refused with what to do (`pack request`, which a person approves),
+unless `DOCKITCHEN_PACKS_CI=1` is set, for a CI job someone set up to add or update packs. The commit added is the one previewed (`--commit`
+insists on it: a tag that moved since is refused with "look again"). The change is one commit of `packs.lock` with
+`Approved-by:` the person (`git config user.name` and email; in the app, the signed-in account). A command an MCP agent
+caused is refused (exit 2): an agent uses `pack request`. On a team server (not laptop mode) a source no trusted
+index lists (the public index, the `indexes:` list) is refused unless the server config's `packs: allow_urls:` names
+it; `pack update` and `pack request` follow the same rule. Exit 1 when the person answers no. `--json` adds `preview`,
+`added` and `entry`. See [Add and update packs](../how-to/add-and-update-packs.md).
+
+### `dockitchen pack update`
+
+`dockitchen pack update [<name>...] [--ref <tag>] [--commit <sha>] [--check] [--yes]` follows each pack's author's tags
+(every pack without names): a pack added at a version tag is offered the newest version tag, one added at a branch that
+branch's newest commit, one pinned to a commit nothing. For each pack with something newer it prints `update <name>:
+<old> -> <new>`, the files added, removed and changed, and the unified diff, then asks (`--yes`: as for `pack add`).
+`--check` only prints. `--ref` moves one pack to that tag, branch or commit. Documents that used the pack keep their
+copies (the line after the update says so); `pack use` moves one. `--json` prints `packs` (each with `preview` and,
+when updated, `entry`) and `updated`.
+
+### `dockitchen pack remove`
+
+`dockitchen pack remove <name> [--yes]` lists the documents that used the pack (they keep their copies, so they still
+read and replay), asks, then takes it out of `packs.lock` in one commit with `Removed-by:`. `--json` prints `name`,
+`used_by`, `removed` and `entry`.
+
+### `dockitchen pack list`
+
+`dockitchen pack list [--updates]` prints one line per pack: its tag and commit, source, who approved it and when, and
+the agent that asked, if one did; then each pending request (`pending <id>: <agent> asks to add seo at v1`).
+`--updates` asks each pack's repo for a newer version (`update available: v2`). `--json` prints `packs` (each with
+`used_by`, and with `--updates` `newest` and `update`) and `requests`.
+
+### `dockitchen pack use`
+
+`dockitchen pack use <doc> <name> [--yes]` moves one document from its copy of a pack to the version installed now: it
+prints the document's recorded commit, the installed one and the diff of its copy, asks, then takes the files again
+(and the template, when the document's template is the pack's: as `template upgrade`), rewrites its recipe lock,
+commits the document's folder and prints the steps now stale and what replaying them costs. Nothing is replayed.
+`--json` prints `doc`, `name`, `from_commit`, `to_commit`, `changed`, `moved`, `stale` and `model_calls`.
+
+### `dockitchen pack request`
+
+`dockitchen pack request add|update|remove <pack> [--ref <tag>] [--name <name>]` records an agent's ask (what MCP's
+`request_pack` runs): add and update fetch and check the pack now, remove lists the documents that used it. The request
+waits in `.dockitchen/packs/requests/` (never committed) with the agent (`DOCKITCHEN_AGENT`, the MCP client's name) and
+the account it acted for; a newer request for the same pack and action replaces it. Nothing is installed. `--json`
+prints `request`.
+
+### `dockitchen pack approve`
+
+`dockitchen pack approve <id> [--commit <sha>] [--yes]` is a person's yes to a pending request (the app's **Approve**
+runs it): it prints the request's preview, asks, then makes the change at the commit the request named and drops the
+request. packs.lock records `requested_by` (the agent and its account) and `approved_by` (the person); the commit
+message says `Agent:` and `Approved-by:`. An agent's own command is refused. `--json` prints `request`, `approved`,
+`approved_by` and `entry`.
+
+### `dockitchen pack decline`
+
+`dockitchen pack decline <id>` drops a pending request; nothing changes. `--json` prints `request`.
+
+### `dockitchen search`
+
+`dockitchen search [<words>...] [--kind pack|plugin] [--all] [--refresh] [--no-tags]` finds packs and plugins in the
+public index and the private indexes the workspace file and org pack list (`indexes:`). Every word must appear in an
+entry's name, tags, summary, maintainer or package; name matches come first. Each line shows the kind, name, a pack's
+newest release tag (asked of the pack's repo, so an author's new tag shows with no index change), the index, the
+summary and the command that adds it. Withdrawn entries show only with `--all`. Indexes and tags are cached for a day;
+`--refresh` fetches them again, and offline the last copy is used with a warning. It exits 0 (also when nothing
+matches), or 1 when no index could be read. `--json` prints `{words, kind, results, indexes}`. Nothing is installed.
+See [the pack index](pack-index.md).
 
 ### `dockitchen publish`
 
-`dockitchen publish <doc> <step>` runs a publish step of a document (an id from `dockitchen status`; any other step is
-refused). `--dry-run` previews it (below). `--pending` publishes the queue and `--to` publishes by hand, both below.
+`dockitchen publish <doc> <step> [--yes]` runs a publish step of a document (an id from `dockitchen status`; any other
+step is refused). At a terminal it asks before publishing live; `--yes` answers for a script. `--dry-run` previews it (below). `--pending` publishes the queue and `--to` publishes by hand, both below.
 
 ### Who may publish live
 
@@ -761,6 +969,12 @@ file an agent queued) goes up as its settings say, with no prompt, and may set `
 with no terminal may take a live post down. An explicit `draft=true` still makes a draft. The `published.json` entry
 records the agent and the person it acted for, `agent: {name, for, step}` (`name` is `cli-agent` for a command with no
 terminal; `for` is your git or user identity), and so does the JSON result and an unpublish's `unpublished` mark.
+
+A person at a terminal is asked again (0.7). When standard input and standard error are a terminal and no agent is
+named, `dockitchen publish` asks `Publish <doc> live to <label>? [y/N]` before a live publish (and `<doc> is live on
+<label>: put this draft in its place?` before a draft over a live post), and `dockitchen unpublish` asks `Take <doc>
+off <label>? It is live there.` before taking a live post down. A no stops with exit 2 and nothing changes. `--yes`
+answers yes, for a script that runs at a terminal. Agents with no terminal are not asked and publish live as above.
 
 `publish: agents_live: false` in the workspace file (or a server's config; the stricter wins) brings back 0.6.2's
 gate. Then a publish with no person behind it is a draft: it goes to the destination with `draft: true`, and a
@@ -844,11 +1058,12 @@ what is missing, with the template's `when: shape-fails` step's instructions whe
 
 ### `dockitchen unpublish`
 
-`dockitchen unpublish <doc> --from <destination> [--head <version>]` takes a published document off a destination
+`dockitchen unpublish <doc> --from <destination> [--head <version>] [--yes]` takes a published document off a destination
 that can unpublish: a website page gets `draft: true` in its front matter (the file is kept), a command destination
 runs its `unpublish` argv. The `published.json` entry stays, marked unpublished. `--head` picks the version when more
 than one was published there. Exit 0 done, 1 the destination or the site push failed (nothing is marked), 2 refused:
-the destination cannot unpublish, the document is not published there, or it is live and no person asked (see
+the destination cannot unpublish, the document is not published there, it is live and no person asked, or the person
+at the terminal answered no to `Take <doc> off <label>?` (`--yes` answers for a script; see
 [Who may publish live](#who-may-publish-live)). See [Publishing](../server/publishing.md#unpublish).
 
 ### `dockitchen site build`
@@ -1093,15 +1308,16 @@ will talk to. It writes nothing and syncs nothing, and it never imports or runs 
 command, it first checks the workspace's `requires`, which loads the org pack: a pinned pack that is not on this
 machine yet is fetched into the cache then. Outside a workspace it exits 2.
 
-`runs code:` has one line per item, `<kind>  <source>  <path>  <sha12>`. The kinds are `python-step` (the
-workspace's `steps/*.py`, its `actions` and `plugin_pythonpath` folders, every `.py` in the template folders, a
-writer voice's `check.py`, each document's recipe python steps and every `.py` in its recipe), `step-plugin`,
-`backend-plugin` and `destination-plugin` (the `plugins:` and `publishers:` maps of the workspace and its org pack
-with every `.py` beside each manifest or publisher file, installed entry points and the bundled code),
-`command-destination` (a destination, a template's `set:`, a document's template snapshot or a publish step that
-runs an `argv`, with the argv the publish resolves) and `venv` (the workspace's `venvs`). The source is `workspace`, `pack:<name>`, `template:<name>`,
-`document:<doc>`, `entry-point:<package>` or `bundled`. Installed and bundled code is trusted by install; everything
-else asks before it runs.
+`runs code:` has one line per item, `<kind>  <source>  <path>  <sha12>`. The kinds are `python-step` (the workspace's
+`steps/*.py`, its `actions` and `plugin_pythonpath` folders, every `.py` in the template folders, a writer voice's
+`check.py`, each document's recipe python steps and every `.py` in its recipe), `step-plugin`, `backend-plugin` and
+`destination-plugin` (the `plugins:` and `publishers:` maps of the workspace and its org pack with every `.py` beside
+each manifest or publisher file, installed entry points and the bundled code), `command-destination` (a destination, a
+template's `set:`, a document's template snapshot or a publish step that runs an `argv`, with the argv the publish
+resolves), `venv` (the workspace's `venvs`), and `image-maker-plugin` and `notifier-plugin` (installed entry points
+and the bundled code only: these kinds never come from a workspace). The source is `workspace`, `pack:<name>`,
+`template:<name>`, `document:<doc>`, `entry-point:<package>` or `bundled`. Installed and bundled code is trusted by
+install; everything else asks before it runs.
 
 `talks to:` has one line per host, `<host>  <why>  (<from>)`, where `why` is `model` (the provider host of each
 model named: the roles' configured models, a step's, a template step's or a reviewer's `model:`, a document's
@@ -1131,7 +1347,7 @@ DocKitchen supports Windows with Python 3.11 or later. The GitHub Action, `docki
 `type: file` template inputs and a server's background jobs are not yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
 macOS and Linux), and a write of `job.json` can meet a sharing violation while another process reads it (it is
 retried for half a second). Install it as on any system
-(`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.6.5`); `git` must be on `PATH`, as must `gh` or `glab` for the
+(`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.7.0`); `git` must be on `PATH`, as must `gh` or `glab` for the
 commands that use them.
 
 - The `dockitchen` command works with no setting of yours: on Windows, when Python is not in UTF-8 mode, it runs itself

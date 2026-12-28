@@ -1,0 +1,4 @@
+# The public DocKitchen index: one YAML file per pack or plugin under entries/. DocKitchen reads index_version 1.
+index_version: 1
+name: public
+description: Packs (reviewers, voices, templates) and plugins people shared for DocKitchen.

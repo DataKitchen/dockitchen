@@ -1,0 +1,20 @@
+# The tape `dockitchen plugin check ghost` replays (CONTRACT_TAPE): the contract document published as a draft.
+# Written by hand from the Ghost Admin API docs (Ghost 5): no real key or site in it.
+- request:
+    method: POST
+    url: https://ghost.example.com/ghost/api/admin/posts/?source=html
+    headers:
+      Accept-Version: v5.0
+      Content-Type: application/json
+    body_contains: '"status": "draft"'
+  response:
+    status: 201
+    json:
+      posts:
+        - id: 6489a1b2c3d4e5f601234567
+          uuid: 2f1c6a7e-0d1b-4c39-9d3e-6f0a1b2c3d4e
+          title: Contract check
+          slug: contract-check
+          status: draft
+          url: https://ghost.example.com/p/2f1c6a7e-0d1b-4c39-9d3e-6f0a1b2c3d4e/
+          updated_at: "2026-12-27T10:00:00.000Z"

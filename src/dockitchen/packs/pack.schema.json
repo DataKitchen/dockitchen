@@ -1,0 +1,36 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://datakitchen.github.io/dockitchen/reference/schemas/pack.schema.json",
+ "title": "dockitchen.pack.yaml",
+ "description": "A DocKitchen content pack: reviewers, voices and templates as Markdown and YAML. Nothing in a pack runs.",
+ "type": "object",
+ "required": ["format", "name", "summary", "licence", "maintainer", "requires", "contents"],
+ "additionalProperties": false,
+ "properties": {
+  "format": {"type": "integer", "enum": [1], "description": "The pack file's format. This version of DocKitchen reads format 1."},
+  "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$", "description": "The pack's name: its contents are named <name>:<path>."},
+  "summary": {"type": "string", "minLength": 1, "maxLength": 200, "description": "One line: what the pack is for."},
+  "licence": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$", "description": "An SPDX licence id, such as CC-BY-4.0."},
+  "maintainer": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$", "description": "The maintainer's git handle."},
+  "version": {"type": "string", "maxLength": 40, "description": "Shown to people only; the commit pin is what counts."},
+  "homepage": {"type": "string", "pattern": "^https://[^\\s]+$", "maxLength": 300},
+  "tags": {"type": "array", "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,29}$"}, "description": "Words search finds the pack by."},
+  "requires": {"type": "string", "pattern": "^dockitchen\\s*>=\\s*[0-9]+\\.[0-9]+(\\.[0-9]+)?$", "description": "The DocKitchen version the pack needs, as dockitchen >=X.Y. A pack can't require another pack."},
+  "contents": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "Every reviewer, voice and template in the pack, by name; checked against the files.",
+   "properties": {
+    "reviewers": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+    "judges": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+    "rubrics": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+    "illustrators": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+    "writers": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+    "templates": {"type": "array", "items": {"$ref": "#/$defs/item"}}
+   }
+  }
+ },
+ "$defs": {
+  "item": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"}
+ }
+}

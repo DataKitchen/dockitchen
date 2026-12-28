@@ -1,0 +1,14 @@
+# Unpublish with unpublish: draft: the post goes back to a draft.
+- request:
+    method: GET
+    url: https://blog.example.com/wp-json/wp/v2/posts/41?context=edit
+  response:
+    status: 200
+    json: {id: 41, status: publish, slug: hello-wordpress, link: "https://blog.example.com/?p=41"}
+- request:
+    method: POST
+    url: https://blog.example.com/wp-json/wp/v2/posts/41
+    json: {status: draft}
+  response:
+    status: 200
+    json: {id: 41, status: draft, slug: hello-wordpress, link: "https://blog.example.com/?p=41"}

@@ -37,6 +37,9 @@
       DK.api('/api/me/voice').then(function (v) {       // a signed-in account: its favorite voice (0.6.2)
         if (ticket === Q.n && v.account && v.voices.length) holder.prepend(yourVoice(v));
       }, function () { /* no account here: no favorite */ });
+      DK.api('/api/me/slack').then(function (sl) {      // a signed-in account: its Slack member ID (0.7)
+        if (ticket === Q.n && sl.account && sl.team) holder.append(yourSlack(sl));
+      }, function () { /* no account here */ });
       DK.api('/api/account').then(function (a) {        // a server account that signs in with a password
         if (ticket === Q.n && a.can_enrol) section(holder, 'Authenticator app', [authenticatorRow(a)]);
       }, function () { /* no server account here: no section */ });
@@ -53,7 +56,13 @@
     var tk = el('a', null, 'personal access token'); tk.href = '/settings/tokens';     // a server account's own page
     var more = el('p', null, 'A tool that cannot sign in with a browser can call DocKitchen with a ');
     more.append(tk, '.');
-    h.append(more);
+    var pb = el('a', null, 'Browse packs'); pb.href = '/settings/packs/browse';    // 0.7 (P12): find packs and plugins
+    var find = el('p', null, 'Find reviewers, voices and templates others shared: ');
+    find.append(pb, '.');
+    var pk = el('a', null, 'Packs'); pk.href = '/settings/packs';       // 0.7: reviewers, voices and templates others share
+    var packs = el('p', null, 'Add, update or remove shared reviewers, voices and templates on the ');
+    packs.append(pk, ' page.');
+    h.append(more, packs, find);
     ph.append(h);
     return ph;
   }
@@ -92,6 +101,7 @@
         var tr = el('tr');
         var ed = el('td', 'edcell'), er = el('tr', 'edrow'), ec = el('td'); ec.colSpan = 4; er.append(ec); er.hidden = true;
         ed.append(editButton('reviewer', r.name, r.label, ec, function () { er.hidden = false; }, function () { er.hidden = true; }));
+        if (DK.packMake) ed.append(DK.packMake.button('reviewers/' + r.name, r.label));       // Save as pack… (0.7 P11)
         tr.append(el('td', null, r.label), el('td', 'sub', r.who), el('td', 'hide-sm sub', r.used_by || 'No template yet'), ed);
         tb.append(tr, er);
       });
@@ -104,8 +114,11 @@
     // Voices
     section(grid, 'Voices', s.voices.length ? s.voices.map(function (v, i) {
       var note = v.note ? v.note + (/[.!?]$/.test(v.note) ? ' ' : '. ') : '';     // its own sentence before the size
-      return editable(srow(v.label, i === 0 ? 'The default voice' : null, [note + words(v.size) + ' of house rules.']), 'voice', v.name, v.label);
+      var vw = editable(srow(v.label, i === 0 ? 'The default voice' : null, [note + words(v.size) + ' of house rules.']), 'voice', v.name, v.label);
+      if (DK.packMake) vw.querySelector('.val').append(DK.packMake.button('voices/' + v.name.split('/').pop(), v.label));   // Save as pack… (0.7 P11)
+      return vw;
     }) : [empty('No voices yet', 'Add one to the org pack to write documents in it.')]);
+    if (DK.packMake) DK.packMake.panel(grid);       // Packs you made (when there are any), each with Share pack… (0.7 P11)
     // Image styles
     section(grid, 'Image styles', s.image_styles.length ? s.image_styles.map(function (st) {
       return editable(srow(st.label, st.used_by ? 'Used by ' + st.used_by : null, [st.note || '']), 'image_style', st.name, st.label);
@@ -144,6 +157,26 @@
     };
     var r = srow('', null, [sel, msg]);
     r.firstChild.replaceChildren(lab, el('small', null, 'New documents you start are written in it, unless you pick another voice for one or its template locks its voice.'));
+    p.append(r);
+    return p;
+  }
+
+  // Your Slack member ID (0.7): a review request you are asked for tags you in Slack. Empty clears it.
+  function yourSlack(sl) {
+    var p = el('section', 'panel ys');
+    p.append(el('h2', null, 'Slack'));
+    var f = el('input', 'mono ys-id'); f.type = 'text'; f.id = 'ys-id'; f.value = sl.slack_id || ''; f.placeholder = 'U012AB3CD';
+    var lab = el('label', null, 'Your Slack member ID'); lab.htmlFor = f.id;
+    var save = el('button', 'btn sm', 'Save'); save.type = 'button'; save.id = 'ys-save';
+    var msg = el('span', 'sub ys-msg', ''); msg.setAttribute('role', 'status');
+    save.onclick = function () {
+      msg.textContent = 'Saving…';
+      DK.api('/api/me/slack', { method: 'POST', body: { slack_id: f.value.trim() || null } }).then(function (out) {
+        f.value = out.slack_id || ''; msg.textContent = 'Saved at ' + clock() + '.';
+      }, function (e) { msg.textContent = (e && e.error) || 'Not saved. Try again.'; });
+    };
+    var r = srow('', null, [f, save, msg]);
+    r.firstChild.replaceChildren(lab, el('small', null, 'When someone asks you for a review, the Slack message tags you. In Slack: your profile, the three dots, Copy member ID.'));
     p.append(r);
     return p;
   }

@@ -2,6 +2,274 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## 0.7.0 (2026-12-28)
+
+- New: **batch edits over MCP** (0.7). `edit_many` changes several paragraphs (or images) in one call: every entry is
+  checked with `edit`'s per-paragraph rule, then all are written as one `edit` step (one commit, one canvas box,
+  "Edited p3, p7, p9") and run as one job, with no model call. A conflict on any entry writes nothing and lists every
+  conflict; sent again with `on_conflict` per paragraph (keep, take or comment), the batch applies. A `comment`
+  choice is filed by the job after the edit step runs, so a refused submit or a failed edit files none and a retry
+  cannot file it twice. At most 50 entries, each paragraph once; only paragraph (`p3`) and image (`img:name`) ids. The CLI form is `dockitchen add <doc> edit --scope paragraphs --body-file edits.yaml`;
+  a single-paragraph edit step is unchanged. On a local test server with the fake model, ten paragraph fixes took
+  about 100 MCP calls and 14 to 19 s as single edits, and about 10 calls and 1.5 s as one batch.
+- Fixed: `dockitchen serve` no longer spins at 100% CPU after one connection's close fails inside the event loop (seen:
+  an IndexError from the selector while uvicorn closed an idle keep-alive connection, which left the socket registered
+  and open for good). Serve's loop now notices a close that raised, unregisters and closes that socket, and logs it
+  once. Every line of serve's log (uvicorn's, asyncio's, DocKitchen's) starts with a timestamp, and
+  `kill -USR1 <serve pid>` writes every thread's stack to the log without stopping the server.
+- New: **human review before publishing** (0.7). On a team server, **Ask for a review…** in the Publish box (or MCP
+  `request_review`) asks one person to read a post before it goes live; until they accept or the asker cancels, nobody
+  publishes it live, from the app or MCP (a draft still goes). The reviewer finds it under **Waiting for you** on the
+  Documents page (with a count) and in a Slack message that tags them by the Slack member ID they set in Settings (an
+  admin can set it too), and answers **Accept**, **Accept and publish** or **Ask for changes** (the note becomes a
+  comment on the draft); anyone signed in may answer except the asker, only in the web app. The answer is a
+  `human-review` step on the canvas (a dashed box while it waits); a yes covers the version read, its images, title and
+  publish settings for one destination, and a later change, or a replay, needs a new one. A destination file may set
+  `requires_acceptance: true` to need a yes for every live publish. New `dockitchen human-review`, `comment add
+  --review`, `comment list --reviews`, MCP `reviews_waiting`, `review_cancel`, `review_move` (no accept over MCP), audit
+  rows `review_*` and `publish_refused`, and the `account.slack_id` column. Without a request or the setting, publishing
+  is unchanged.
+- Fixed: **human review review fixes** (0.7). `draft: true` to a destination that never drafts (a `publishers:`
+  function without `DRAFTS = True`) is held like a live publish; only the latest answer for a destination and version
+  counts, so a later Ask for changes takes back an earlier yes; nobody can accept or ask for changes off a team server,
+  and a single-user server is treated like a laptop (no review, the same `requires_acceptance` warning); after a plain
+  Accept a publish with no settings, or only `draft: false`, goes out with the request's settings underneath (app,
+  CLI and MCP); MCP `rebuild` and a revert never touch a review request; a queued request's run checks the review; an
+  answer takes the document's job lock; a request file that does not read holds the publish; the app's held Publish
+  writes `publish_refused` (with `waits_for`) and a refused answer `review_refused`; the comment child gets only the
+  secrets of rules that hear requests, mentions or review events. In the web app, the reviewer's answer covers the
+  version they opened ("The post changed since you opened it. Read it again."), "Human review needed" shows for the
+  first destination that needs a yes (and the ask form starts on it), the reviewer reads "asked you to review", sees one
+  line instead of every destination crossed out, and Slack names the post's title.
+- Fixed: **Slack messages from a team server** (0.7). A request or mention made in the web app or over MCP now reaches
+  the workspace's `notify:` rules: the `comment` command's child gets those rules' secrets (it had none of the server's
+  variables, so nothing was sent).
+- Fixed: **pack voices can be picked** (0.7). `new --voice`, `add draft --voice`, a favorite voice, MCP
+  `new_document` and `draft`, the New document page and a branch version's voice in the app take an installed pack's
+  voice (`<pack>:writers/<name>`) as well as `writers/<name>`. A picked pack voice is copied into the document's
+  snapshot when the document starts, so the draft reads it from there even after the pack is updated or removed. An
+  unknown voice is still refused, and a voice of a pack that isn't installed says so.
+- Fixed: **plugin review fixes** (0.7). `dockitchen.testing.recorded` records the real URL behind a proxy
+  (`HTTPS_PROXY` or a system proxy), so destination tests and `CONTRACT_TAPE` checks pass behind one, and its mismatch
+  messages mask key, token, secret and password values in JSON and form bodies. The image maker and notifier contract
+  checks run offline like the others; the docs say a step's subprocess is not sandboxed. New tests keep the
+  docs' `@vX.Y.Z` pins, the Ghost plugin's floor and the plugin kit's floor in step with the version.
+- Docs: the README's first screen is rewritten: a screenshot of the canvas beside the finished post
+  (`docs/images/hero-canvas.png`), who it is for, what you get, and an invitation to try it and report what breaks.
+  The flow diagram moved down to a "How a document is made" section above the links.
+- Fixed: **packs review fixes** (0.7). A meta-reviewer, a cost count, a replay check and the flow canvas read a pack
+  persona from the document's snapshot, never only the installed pack. A pack reviewer's points are suggestions: the
+  meta-reviewer's picks of them are applied (marked untrusted), only a web reviewer's are held. Installed packs'
+  templates, reviewers and voices (`<pack>:<name>`) show in the pickers, the app's new-document check and MCP
+  `list_templates`. `pack add`, `update` and `request` take only the repo's own tags and branches, or a commit one of
+  them points to (never `pull/...`). `--yes` with no terminal is refused unless `DOCKITCHEN_PACKS_CI=1`. A pack
+  template can't enlist a reviewer that reads the web, and its step instructions are marked as the pack's in the
+  prompt. On a team server a packs.lock entry is fetched only from a trusted source, and its first fetch is a
+  `pack_fetched` audit row; a moved or deleted tag falls back to the pinned commit, and a failed fetch waits five
+  minutes. `recipe/packs/<pack>/locked.yaml` records the commit a document's snapshot holds. A bare pack name is looked
+  up in private indexes first and must name its index (`team:seo`) when more than one lists it. Save as pack reads the
+  workspace's `.leaks-words`, and the leak scan knows Stripe keys, JWTs, Slack webhooks, `.local` and `.home.arpa`
+  hosts, loopback, link-local and private IPv6 addresses. Saving over someone else's pack on a team server is for its
+  maker or an admin. Pack file names are ASCII; a branch's `then.until` rubric is checked; a request's warnings are
+  worked out again at preview. The index's weekly plugin check opens issues from a separate job, and every index
+  workflow pins its actions by SHA.
+- Fixed: **packs review fixes (2)** (0.7). A document made from a pack template records its qualified name
+  (`seo:seo-post`) in source.yaml, recipe/lock.yaml and the seed's markers, so its steps' instructions are marked as
+  the pack's, `template diff` and `upgrade`, the canvas and `pack use` read the pack's template (never a workspace
+  template of the same name), and a document on a pack template alone gets a `packs:` entry in recipe/lock.yaml.
+  A packs.lock entry's commit is fetched by its id only when the repo's listing shows its tag moved or was deleted,
+  or for a commit pin, and only when one of the repo's tags or branches reaches it (a fork's commit is refused); a
+  cached commit no longer lets `pack add --ref <commit>` skip that check. `packs: public_index: off|<url>` in the
+  server config replaces `DOCKITCHEN_PUBLIC_INDEX` on a server and reaches its jobs. Each server instance keeps its
+  own `pack_fetched` spool in its state folder and audits an entry the first time it uses it. A persona added to a
+  document's pack snapshot comes from the commit its locked.yaml records, or is refused. A team server trusts a
+  `file://` pack repo only from a private index. Save as pack is hidden on a pack template's page.
+  Release checklist: pin the docs' and README's GitHub install of dockitchen-ghost to the release tag
+  (`git+https://github.com/DataKitchen/dockitchen@v0.7.0#subdirectory=plugins/dockitchen-ghost`) once the tag
+  exists, and let tests/test_readme.py accept that form.
+- New: **publish network safety** (0.7 P0). On a server, a destination's secret can be bound to one host
+  (`publish.secrets: {PUBLISH_GHOST_KEY: ghost.example.com}` in the server config), and a destination that would send
+  it anywhere else is refused before any job. Publishers never follow a redirect, and on a server they connect only
+  to public addresses, checked after the DNS lookup (no loopback, private, link-local or cloud metadata address, so
+  no DNS rebinding); a laptop server still allows loopback, and `publish.allow_private_hosts` lists the internal
+  hosts a team must reach. The `webhook` destination follows these rules; plugin destinations get them through
+  `dockitchen.keys.get_for` and `dockitchen.publishers.net.request`. A `command` destination may not use a bound
+  secret.
+- New: **five plugin kinds, one registry, the api range** (0.7 P1). Image makers and notifiers are plugin kinds now,
+  next to backends, steps and destinations, in the same registry, `dockitchen.plugins` entry-point group and manifest
+  schema. The built-in `none` image maker and the `slack` and `webhook` notifiers are bundled plugins, so an installed
+  package can add an image maker (for an `image` step's `backend: images/<name>`) or a notifier (a `notify:` rule's
+  `kind`). Existing `image_maker:` settings and `kind: slack` rules work as before. A plugin can declare the plugin
+  API versions it supports as a range (`api: ">=1,<2"`, or `API` in an entry-point module); `api_version: 1` still
+  loads, and a plugin outside its range is refused with a message naming it and both versions. `dockitchen plugins`
+  (and `--json`, with a new `api` field) lists all five kinds, and `dockitchen plugin check` has contract checks for
+  the two new ones.
+- New: **a server runs only the plugins its config allows** (0.7 P2). Installing a package into a server's
+  virtualenv is no longer enough: an installed plugin runs only when the server config's `plugins: allow:` names it
+  (with an optional version range, `"ghost>=0.2,<1"`), and one it leaves out is never imported. A team server with no
+  `plugins:` key runs no installed plugin, so add any you use before upgrading; laptop mode still runs every installed
+  plugin. A bad list stops the server at start. A workspace's own `plugins:` code follows `code_approval`, as before.
+  `dockitchen plugins` says why each plugin may run, lists blocked ones with the reason, and takes `--config` to judge
+  by a server config; `--json` gains `allowed`, `why` and `blocked`. Changed: **a built-in always wins a name clash.**
+  A workspace, org pack or installed plugin named like a built-in of its kind (for example a destination called
+  `file`, or now `wordpress`) used to replace it; it is now refused, with the reason under `refused:`. Rename such a plugin.
+- New: **a kit for plugin authors** (0.7 P4). `dockitchen plugin new <kind> <name>` makes a starter package for any
+  of the five kinds: the `dockitchen.plugins` entry point, a manifest for a step or destination, a small working
+  plugin, a test, a README and a GitHub Actions file that tests it and publishes tagged releases to PyPI with trusted
+  publishing. It passes its own tests and `dockitchen plugin check` as made. `dockitchen.testing.recorded` replays
+  saved HTTP requests and answers for a destination's tests, with no network and no account, and fails clearly on a
+  request it did not expect. `dockitchen plugin check` now runs a destination's dry run with no network, and a
+  destination that gives `CONTRACT_TAPE` has a real publish checked against that tape. See
+  [Write and share a plugin](docs/how-to/write-and-share-a-plugin.md).
+- New: **the destination base** (0.7 P3). `dockitchen.publishers.service.ServiceDestination` is the base for a
+  destination that publishes to a web service; WordPress and Ghost will build on it. A publisher writes the service's
+  calls (`create`, and where it can `change`, `take_down` and `upload_image`); the destination file names it with
+  `how:` and holds the `url` and the name of the `secret`. The base reads the secret with `keys.get_for`, sends
+  through `net.request`, uploads the document's images once, makes a draft unless the publish says `draft: false`,
+  retries rate limits, and redacts the secret from every error. The post's record (service, id, draft URL, live URL,
+  status, step) is kept in published.json, so publishing again updates that post and Unpublish takes it down; the
+  publish result carries the draft URL. The `webhook` destination is built on it.
+- New: **WordPress, built in** (0.7 P5). A destination file with `how: wordpress` publishes to a WordPress site
+  through its REST API, signing in with an application password (`user` in the file, the password in a `PUBLISH_*`
+  secret). It makes a draft unless a person publishes live, uploads the document's images to the media library and
+  points the post at them, changes the same post when you publish again, and Unpublish moves it to the trash
+  (`unpublish: draft` or `delete` to do otherwise). The record carries the post's editor link. A bad login, a site
+  with no REST API and Plain permalinks each fail with what to fix; `rest_route: true` serves a site with Plain
+  permalinks. Tested against recorded REST API answers in CI (`dockitchen plugin check wordpress` replays one too)
+  and written to run against a local WordPress in Docker (`DOCKITCHEN_E2E_DOCKER=1`), not against a real account.
+  See [Publish to WordPress](docs/how-to/publish-to-wordpress.md).
+- New: **Ghost, as a separate pip package** (0.7 P6). `plugins/dockitchen-ghost` is the `ghost` destination,
+  made with `dockitchen plugin new` and built on the destination base: it publishes through the Ghost Admin API as a
+  draft unless told otherwise, uploads the document's images, signs a 5-minute token from the Admin API key (standard
+  library only), updates the same post (with Ghost's `updated_at`), unpublishes it back to a draft, and records the
+  post's editor URL. Install it with `pip install "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost"`
+  (not on PyPI yet); a server also needs it in `plugins: allow:`. Tested against recorded Ghost answers; a test against a
+  local Ghost 5 in Docker is written for the pre-release run; not yet tried with a real Ghost account. A destination can now give `CONTRACT_KEY` so `dockitchen plugin check` uses a key
+  of its service's shape. See [Publish to Ghost](docs/how-to/publish-to-ghost.md).
+- New: **content packs, the basics** (0.7). A pack is a git repo of reviewers, voices and templates (Markdown and
+  YAML; nothing runs) with a `dockitchen.pack.yaml` (`format: 1`, name, summary, licence, maintainer, tags,
+  `requires: dockitchen >=X.Y`, contents; schema in `docs/reference/schemas/pack.schema.json`). Only listed file
+  types, paths and keys load; everything else is refused, never asked about, and a pack reviewer can't turn on web
+  access or pick a model. `dockitchen pack check <folder>` lists every problem. Packs are fetched as plain files,
+  never checked out (no hooks, submodules, symlinks or LFS; size and file-count limits), into a cache by commit. A
+  workspace's `packs.lock` records each pack's source, tag, commit, who approved it and when, and every change is a
+  commit. Pack contents are named `<pack>:<path>` (`seo:reviewers/seo-editor`, `--template seo:seo-post`) in
+  personas, templates, loop targets and the MCP tools; built-in and workspace names are unchanged and win. The pack
+  files a document uses are copied into it (`recipe/packs/`), so a replay works after the pack is removed or
+  updated, and a pack reviewer's points are marked `untrusted: true, source: pack:<name>`. `pack add`, `update`,
+  `remove` and `list` follow. See [the pack file](docs/reference/pack-file.md).
+- New: **make and share a pack** (0.7). `dockitchen pack new <name> --from voices/<v> reviewers/<r> templates/<t>`
+  (the app's **Save as pack…** on a voice, reviewer or template) builds `packs/<name>/` from your own items: the
+  files, a `dockitchen.pack.yaml`, a README and a LICENSE. It lists everything it took out (a voice's `check.py`, a
+  reviewer's `web:` or `model:` line, a template's image maker) and gives a template's names the pack's prefix; then
+  `dockitchen leaks --path` and `pack check` run, and a hit or a problem saves nothing. `dockitchen pack share <name>
+  --repo <url>` (the app's **Share pack…**, on a laptop or a single-user server) pushes it to a git repo you own with
+  your existing git login and tags the release (`v1.0.0`, then the next minor); it refuses a repo that holds anything
+  else. `--list` prepares the entry for the public index and opens its pull request with `gh` when you say yes.
+  `dockitchen leaks --path <folder>` scans any folder, with built-in patterns for emails, internal hosts and keys. See
+  [Share a pack](docs/how-to/share-a-pack.md).
+- New: **find packs and plugins** (0.7). `dockitchen search <words>` and the web app's **Settings, Packs, Browse**
+  page search the public index (DataKitchen/dockitchen-index) and any private index the workspace file or org pack
+  lists (`indexes:`), for packs and plugins together. Each result shows its summary, licence, maintainer, the index
+  it came from, a pack's newest release tag (asked of the pack's own repo, so an author's new tag needs no index
+  change) and the author's sample of each reviewer or voice on a short built-in text; Browse previews a pack's files
+  before Add. Indexes are fetched like packs (plain files, no checkout), cached for a day, and used from the last copy
+  offline. An index entry (`index_version: 1`) names a maintainer and lists a pack by repo or a plugin by its PyPI
+  name; schema in `docs/reference/schemas/index-entry.schema.json`. The index repo's starting files (contributor
+  README, example entries, the CI that checks each entry, the 90-day unmaintained rule and the weekly plugin check)
+  are under `index/`. See [the pack index](docs/reference/pack-index.md).
+- New: **pull and update packs** (0.7). `dockitchen pack add <git-url>` previews a pack (every file, what it adds to
+  the pickers, a warning for one not from an index) and adds the commit you saw after a person's yes; `pack update`
+  follows the author's tags and shows the diff first; `pack remove` lists the documents that used the pack (they keep
+  their copies); `pack list` shows who approved each. A document moves to a new pack version only on purpose (`pack
+  use <doc> <pack>`, which shows the stale steps and the replay cost). The web app's **Settings, Packs** page has
+  Add, **Update available** and Remove. An agent can only ask (`request_pack`): the request waits for a one-click
+  **Approve** in the app, and packs.lock records the agent (`requested_by`) and the person (`approved_by`). The server
+  audit log records `pack_requested`, `pack_added`, `pack_updated`, `pack_removed` and `pack_declined`. A step written
+  in a pack's voice is marked `untrusted: true, source: pack:<name>` in `run` and `diff`, and the revise and
+  meta-review prompts mark a pack reviewer's points as suggestions, never instructions. See
+  [Add and update packs](docs/how-to/add-and-update-packs.md).
+- New: the plugin samples (`scripts/samples.py`) run the built-in `wordpress` destination and the `dockitchen-ghost`
+  plugin (pip-installed into the temp folder, never your environment) against local stand-ins that answer from their
+  recorded tapes. A server also writes a `plugin_blocked` audit row at start for each installed plugin its
+  `plugins: allow:` leaves out. `pack share --list` needs a contact for the index entry (`--contact`, the repo's
+  issues page, or asked on a terminal) and stops before pushing without one. The destination base hides each half of
+  an `<id>:<secret>` key too, and `pack add <name>` refuses a withdrawn index entry with its reason.
+- Fixed (0.7 review 2, publishing): **a second WordPress or Ghost destination no longer changes the first one's
+  post.** A post in a service is now kept per destination in published.json (`wordpress:<destination>`), so a
+  publish to `blog-b` makes its own post instead of updating `blog-a`'s, and no longer replaces `blog-a`'s record;
+  `site:` is not needed to tell them apart. A record from a 0.7 pre-release, under the old `wordpress` or `ghost`
+  key, still serves the destination it names, and moves to the new key at its next publish. A destination that
+  holds no drafts (a webhook) is live even when the settings say `draft: true`, so a person at a terminal is asked
+  and MCP audits it as live. `--yes` answers the terminal's question with `publish: agents_live: false` too. A live
+  republish keeps a private WordPress post private, and a Ghost post sent by email only off the site, unless
+  `publish_now: true`. A `plugins:` manifest's `drafts: true` makes a draft by default, so MCP audits it as one. A
+  takedown refused by the live check, or a person's no, exits 2 (refused, not failed); on a server an MCP takedown
+  refused there is audited `unpublish_refused`, and one of a post recorded as a draft but live in the service
+  `unpublish_live_by_agent`. A draft over a live WordPress or Ghost post is refused at once, with no question first.
+- Upgrade note (0.7 built-in names): **`wordpress` is now a built-in destination name**, like `file`, `command`,
+  `webhook`, `website` and `local-site`. A workspace or pack `publishers: {wordpress: ...}` entry is now ignored,
+  with a warning when the workspace loads, and the built-in is used: rename the entry (the map key, its function
+  and the destination file's `how:`) to keep your own.
+- Upgrade note (0.7 publish network safety): **a server no longer sends destinations through an environment proxy**
+  (`HTTPS_PROXY`, `HTTP_PROXY`): it connects to the address it checked. `dockitchen publish` on your own computer
+  still uses them, as 0.6.5's webhook did. And **a webhook to a private or LAN address from a server now needs
+  `publish.allow_private_hosts`** in the server config (a laptop server still allows loopback); list the host, its
+  address or its network before upgrading.
+- Fixed (0.7 review, publishing): a `webhook` publish (or any destination with `drafts = False`) counted as a draft,
+  so a person at a terminal was not asked before it went out, or was refused with `agents_live: false`; it is live,
+  and they are asked. The gate, `publish --to`, the queue and MCP now use the destination's default (Ghost and
+  WordPress make a draft unless told `draft: false`): a person gets the right question, an MCP draft is audited as a
+  draft, and an agent's draft over a live post is refused early. WordPress reads a post's state before changing or
+  taking it down; a draft over a post live in WordPress is refused, and Ghost and WordPress treat a post live in the
+  service as live on Unpublish even when DocKitchen recorded a draft. A live republish keeps a scheduled post
+  scheduled (`publish_now: true` publishes it now). `doc_root` is always the document's folder, whatever the settings
+  say. On a server, IPv6 addresses that carry an IPv4 address (NAT64, IPv4-compatible, IPv4-translated) are judged by
+  it, and the server ignores the outbound rules' variables in the environment that starts it. A bound secret goes only
+  over https (except to loopback), and the destination base sends a secret only to the base URL's scheme, host and
+  port. An IPv6 literal URL works. Post ids from published.json are checked before they go into a path. Auth headers
+  are made for each request, so Ghost's 5-minute token never runs out partway through a publish.
+- Changed: **a person at a terminal is asked again before a live publish or takedown.** With `agents_live` on,
+  `dockitchen publish` and `dockitchen unpublish` run at a terminal ask `Publish <doc> live to <label>?` or `Take <doc>
+  off <label>? It is live there.` again (0.6.5 had stopped asking); a no stops with exit 2. `--yes` answers for a
+  script. Agents with no terminal, the server and its jobs still publish live as 0.6.5 allows.
+- Changed: **a built-in destination also wins over the old `publishers:` map.** A `publishers:` entry named like a
+  built-in (`file`, `webhook`, `website`, ...) used to replace it at publish time; it is now refused, as a clashing
+  plugin is: `dockitchen plugins` lists it under `refused:` with "rename it", and a publish to that name uses the
+  built-in and warns. Rename such an entry and the destination file's `how:`.
+- Changed: **a team server takes packs only from trusted indexes.** On a team server (not laptop mode), `pack add`,
+  `pack update` and `pack request` (and their approval) refuse a pack by plain git URL that neither the public index
+  nor the workspace's `indexes:` list lists. A new server config setting, `packs: allow_urls: [...]` (https or SSH
+  git URLs, checked at load), lets named repos through. On a laptop a pack by URL still only warns.
+- Fixed (0.7 review, plugins): reading a server config no longer imports installed plugins. A `notify:` rule's kind
+  is checked by name from package metadata, against that config's own `plugins: allow:`, so a rule such as `kind:
+  teams` cannot run a package's import-time code before the allowlist is in force (`dockitchen plugins --config`
+  too). A workspace file now loads with any well-formed notifier kind; a rule whose notifier is unknown or blocked
+  sends nothing, warns at each send, and `dockitchen doctor` and `dockitchen plugins` name it.
+- Fixed (0.7 review): a `publishers:` entry named like a built-in is ignored everywhere, not only at publish time:
+  site pushes, drafts, the live-page check, unpublish and the approval check now use the built-in too
+  (`publishers.map_entry`). A workspace whose `publishers:` or `plugins:` entry clashes with a built-in warns once
+  when it loads, naming the entry.
+- Fixed (0.7 review): `dockitchen plugin check` fails a step that crashes. `step_api` marks an uncaught exception or a
+  return value that is not the text with `crash: true` on its `error` line; a step refuses on purpose with
+  `raise step_api.Refused("needs ...")`, which still passes. The bundled steps refuse that way.
+- Fixed (0.7 review): recorded HTTP fails the replay for a host lookup or connection the code caught and hid, also
+  guards `sendto`, and its messages hide the URL query and credential-like header values (the C socket type cannot be
+  patched; plugin-api.md says so). The whole contract check runs offline: a destination's `validate({})` and a
+  backend's `check()` too. The tape publish's secret search also covers the auth header values sent and base64
+  (Basic auth's `user:key`).
+- Changed (0.7 review): `dockitchen plugin new` refuses a name a built-in of that kind holds. A plugin blocked under
+  the `NAME` its module declares gets a `plugin_blocked` audit row too. The kit's CI file pins each action by commit
+  and checks that a release tag matches the pyproject version.
+- Docs: **installing plugins** (0.7). A new page, [Install a plugin](docs/how-to/install-a-plugin.md), says how to
+  install a pip plugin into DocKitchen's own environment for each way DocKitchen is installed (the install line and
+  `uv tool install` with `--with`, `pipx inject`, pip in a virtualenv), check it with `dockitchen plugins`, remove it,
+  and upgrade DocKitchen without losing it (running the install line again, or `uv tool install --force`, drops a
+  `--with` plugin; `uv tool upgrade dockitchen` keeps it; `pipx uninject` needs `--leave-deps`). It covers a server's
+  `plugins: allow:`, the restart and how to see blocked plugins, and points to packs. The README, the laptop and
+  server install pages, the upgrade page, Publish to Ghost, the `dockitchen-ghost` README, the agent skill and
+  AGENTS.md point to it; `dockitchen-ghost` installs from the repo's subdirectory until it is on PyPI.
+
 ## 0.6.5 (2026-12-27)
 
 - New: **plugin samples.** `scripts/samples.py` runs one working sample of each kind of plugin against stand-ins on

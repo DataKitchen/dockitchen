@@ -36,6 +36,24 @@ def get(name: str) -> str | None:
         return None
 
 
+def get_for(name: str, where: str) -> str | None:
+    """The key, for sending to `where` (a URL or a host): what destinations use (0.7 P0, publishers/net.py).
+    net.Refused (a ValueError) when the server config binds `name` to another host (`publish.secrets`). On a server
+    the value comes from the environment only (never the keychain), and only a `PUBLISH_*` name is handed out: a
+    destination's settings are workspace content, and must not reach a model key or anything else the server holds."""
+    from dockitchen.publishers import net
+    if net.on_server() and not name.startswith(PUBLISH_PREFIX):
+        raise net.Refused(f"secret {name} is refused on a server: name an environment variable that starts with "
+                          f"{PUBLISH_PREFIX}")
+    net.check_secret_host(name, where)
+    if net.on_server():
+        return os.environ.get(name) or None
+    return get(name)
+
+
+PUBLISH_PREFIX = "PUBLISH_"     # the only secrets a destination may read on a server
+
+
 def set(name: str, value: str) -> None:  # noqa: A001 - the documented name
     """Store the key in the OS keychain. KeyStoreMissing when `keyring` is not installed."""
     kr = _keyring()

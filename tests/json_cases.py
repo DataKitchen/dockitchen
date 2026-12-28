@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -39,17 +40,17 @@ def environment(root: Path, home: Path, responses: Path) -> dict:
             "DOCKITCHEN_CACHE": str(home / ".cache" / "dockitchen"), "DOCKITCHEN_WORKSPACE": str(root),
             "WRITER_BACKEND": "fake", "WRITER_FAKE_RESPONSES": str(responses),
             "DOCKITCHEN_USER": "pat", "WRITER_AUTO_REVIEW": "0", "WRITER_REQUIRE_TEMPLATE": "0",
-            "WRITER_TEMPLATE_STEPS": "0"}
+            "WRITER_TEMPLATE_STEPS": "0",
+            "DOCKITCHEN_PACKS_CI": "1"}     # no terminal here: a pack command's --yes is a CI job's (0.7)
 
 
 UNSET = ("DOCKITCHEN_REQUESTED_BY", "GIT_DIR", "DOCKITCHEN_SYNC", "DOCKITCHEN_NOTIFY", "DOCKITCHEN_RESPECT_CLAIMS")
 
 
 def run_json(argv: list[str], env: dict | None = None, cwd: Path | None = None) -> tuple[int, str, str]:
-    """`python -m dockitchen <argv>` in a child process with os.environ (plus `env`): (exit code, stdout, stderr)."""
-    full = {**os.environ, **(env or {})}
-    for k in UNSET:
-        full.pop(k, None)
+    """`python -m dockitchen <argv>` in a child process with os.environ (plus `env`): (exit code, stdout, stderr). The
+    UNSET names are taken out of os.environ's part only: a case that needs one puts it in `env` itself."""
+    full = {**{k: v for k, v in os.environ.items() if k not in UNSET}, **(env or {})}
     p = subprocess.run([sys.executable, "-m", "dockitchen", *[str(a) for a in argv]], cwd=cwd, env=full,
                        capture_output=True, text=True, encoding="utf-8")
     return p.returncode, p.stdout, p.stderr
@@ -359,6 +360,97 @@ def _leaks_case(f: Fixture) -> list[str]:
     return ["leaks", str(f.root), "--words-file", str(words), "--json"]
 
 
+def _pack_check_case(f: Fixture) -> list[str]:
+    """0.7 (P10): a small pack folder with one reviewer and a stray script, so the check has a problem (exit 1)."""
+    d = f.root.parent / "seo-pack"
+    (d / "personas" / "reviewers").mkdir(parents=True)
+    (d / "dockitchen.pack.yaml").write_text("format: 1\nname: seo\nsummary: An SEO reviewer.\nlicence: CC-BY-4.0\n"
+                                            "maintainer: test-person\nrequires: dockitchen >=0.6\n"
+                                            "contents:\n  reviewers: [seo-editor]\n")
+    (d / "personas" / "reviewers" / "seo-editor.md").write_text("You review for search.\n")
+    (d / "run.py").write_text("print('no')\n")
+    return ["pack", "check", str(d), "--json"]
+
+
+def _no_words(f: Fixture) -> str:
+    """An empty leak-words file: the pack cases run only the built-in patterns, whatever $DOCKITCHEN_LEAK_WORDS holds."""
+    w = f.root.parent / "no-words.txt"
+    w.write_text("# none\n")
+    return str(w)
+
+
+def _pack_new_case(f: Fixture) -> list[str]:
+    """0.7 (P11): a pack from the case workspace's voice, reviewer and template; a dry run (nothing saved)."""
+    return ["pack", "new", "cases-pack", "--from", "voices/house", "reviewers/editor", "templates/post",
+            "--maintainer", "test-person", "--words-file", _no_words(f), "--dry-run", "--json"]
+
+
+def _pack_share_case(f: Fixture) -> list[str]:
+    """0.7 (P11): the pack made, then shared to a local bare repo (never a real host) with its index entry."""
+    _must(["pack", "new", "cases-pack", "--from", "reviewers/editor", "--maintainer", "test-person",
+           "--words-file", _no_words(f)], f.env, f.root)
+    bare = f.root.parent / "cases-pack.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, capture_output=True)
+    return ["pack", "share", "cases-pack", "--repo", str(bare), "--list", "--contact", "https://example.com/test-person",
+            "--words-file", _no_words(f), "--json"]
+
+
+def _search_case(f: Fixture) -> list[str]:
+    """0.7 (P12): a local index repo listing one plugin stands in for the public index (no network)."""
+    work = f.root.parent / "index-work"
+    (work / "entries").mkdir(parents=True)
+    (work / "dockitchen.index.yaml").write_text("index_version: 1\nname: public\n")
+    (work / "entries" / "ghost.yaml").write_text(
+        "kind: plugin\nname: ghost\nsummary: Publish to Ghost as a draft.\nlicence: Apache-2.0\n"
+        "maintainer: test-person\ncontact: https://example.com/ghost\npackage: dockitchen-ghost\n"
+        "source: https://example.com/dockitchen-ghost\nplugin_kinds: [destination]\n")
+    git = ["git", "-C", str(work)]
+    subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "i"], check=True)
+    f.env["DOCKITCHEN_PUBLIC_INDEX"] = str(work)
+    return ["search", "ghost", "--json"]
+
+
+def _pack_repo(f: Fixture, *tags: str) -> Path:
+    """0.7 (P13): a local bare repo holding the `seo` pack, one commit per tag (the reviewer's text changes)."""
+    work = f.root.parent / "seo-src"
+    (work / "personas" / "reviewers").mkdir(parents=True)
+    (work / "dockitchen.pack.yaml").write_text("format: 1\nname: seo\nsummary: An SEO reviewer.\nlicence: CC-BY-4.0\n"
+                                               "maintainer: test-person\nrequires: dockitchen >=0.6\n"
+                                               "contents:\n  reviewers: [seo-editor]\n")
+    env = {**os.environ, **f.env}
+    git = lambda *a, cwd=work: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, env=env)  # noqa: E731
+    git("init", "-q", "-b", "main")
+    for tag in tags or ("v1",):
+        (work / "personas" / "reviewers" / "seo-editor.md").write_text(f"You review for search ({tag}).\n")
+        git("add", "-A")
+        git("commit", "-qm", tag)
+        git("tag", tag)
+    bare = f.root.parent / "seo.git"
+    git("clone", "-q", "--bare", str(work), str(bare), cwd=f.root.parent)
+    return bare
+
+
+def _pack_added(f: Fixture, *tags: str) -> Path:
+    repo = _pack_repo(f, *tags)
+    _must(["pack", "add", str(repo), "--ref", "v1", "--yes"], f.env, f.root)
+    return repo
+
+
+def _pack_use_case(f: Fixture) -> list[str]:
+    """The case document holds an older copy of the pack's reviewer: `pack use` takes the installed one."""
+    _pack_added(f)
+    snap = f.docs / DOC / "recipe" / "packs" / "seo" / "personas" / "reviewers"
+    snap.mkdir(parents=True)
+    (snap / "seo-editor.md").write_text("an older copy\n")
+    return ["pack", "use", DOC, "seo", "--yes", "--json"]
+
+
+def _pack_request_id(f: Fixture) -> str:
+    return _json(["pack", "request", "add", str(_pack_repo(f))], f)["request"]["id"]
+
+
 def _check_writer_case(f: Fixture) -> list[str]:
     """Step 2.6, Task 35: the document is a team document and an unsigned commit changes its seed, so the range has
     one finding (warn-only: exit 0)."""
@@ -447,6 +539,21 @@ CASES.update({
     "workspace use": lambda f: ["workspace", "use", "cases", "--json"],
     "workspace remove": lambda f: ["workspace", "remove", "cases", "--json"],
     "plugin check": lambda f: ["plugin", "check", "file", "--json"],
+    # 0.7 P4: a fresh folder each run (a second run into the same one is refused)
+    "plugin new": lambda f: ["plugin", "new", "step", "json-case", "--dir",
+                             tempfile.mkdtemp(prefix="plugin-new-", dir=f.home), "--json"],
+    "pack check": _pack_check_case,
+    "pack new": _pack_new_case,
+    "pack share": _pack_share_case,
+    "search": _search_case,
+    "pack add": lambda f: ["pack", "add", str(_pack_repo(f)), "--yes", "--json"],
+    "pack update": lambda f: (_pack_added(f, "v1", "v2"), ["pack", "update", "--yes", "--json"])[1],
+    "pack remove": lambda f: (_pack_added(f), ["pack", "remove", "seo", "--yes", "--json"])[1],
+    "pack list": lambda f: (_pack_added(f), ["pack", "list", "--json"])[1],
+    "pack use": _pack_use_case,
+    "pack request": lambda f: ["pack", "request", "add", str(_pack_repo(f)), "--json"],
+    "pack approve": lambda f: ["pack", "approve", _pack_request_id(f), "--yes", "--json"],
+    "pack decline": lambda f: ["pack", "decline", _pack_request_id(f), "--json"],
     "github-action": lambda f: ["github-action", "publish", "--dry-run", "--json"],
 })
 
@@ -477,6 +584,21 @@ def _comment_reopen_case(f: Fixture) -> list[str]:
     cid = add_comment(f)
     _json(["comment", "resolve", DOC, cid], f)
     return ["comment", "reopen", DOC, cid, "--hint", "Keep the first sentence.", "--json"]
+
+def _human_review_case(f: Fixture) -> list[str]:
+    """0.7: sam asks pat for a review of `blog`, and pat (the case's person) accepts the version read, as the web app
+    on a team server runs it (off one nobody answers). It makes a step, so the step line and `path` follow."""
+    out = _must(["comment", "add", DOC, "--body", "Please read it.", "--request", "--assign", "pat", "--review",
+                 "--to", "blog", "--set", "slug=alpha", "--json"], {**f.env, "DOCKITCHEN_USER": "sam"}, f.root)
+    cid = json.loads(out)["comment"]["id"]
+    # a team server's child: neither laptop nor single-user, whatever a server another test started left in os.environ
+    f.env.update({"DOCKITCHEN_SERVER": "1", "DOCKITCHEN_REQUESTED_BY": "Pat <pat@example.org> (app)",
+                  "DOCKITCHEN_LAPTOP": "", "DOCKITCHEN_SINGLE_USER": ""})
+    return ["human-review", DOC, cid, "accept", "--version", "s001", "--json"]
+
+
+CASES["human-review"] = _human_review_case
+
 
 def _claims_case(f: Fixture) -> list[str]:
     _json(["claim", DOC, "--note", "Rewriting the intro."], f)

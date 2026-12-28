@@ -136,9 +136,8 @@ SRC = PKG.parent
 # 2026-12-23 (0.6.2): flow_canvas.html: Changes in this step shows the paid matching (matched causes, "No point or
 # comment asked for this", matching / failed · Retry / off).
 ASSET_SHA256 = {
-    # 2026-12-24: Changes in this step after a design review: the state line offers revert on the latest draft, no
-    # empty side column, Removed / Added on whole blocks, one read-only message, the attribution-off note only where useful
-    "flow_canvas.html": "6065013708fe19efe51bb76c546b6a789d24e331a2c9bbbc126e661dd24353a6",
+    # 0.7: a human review box (kind human) is dashed while it waits or is needed, with its own pill and label
+    "flow_canvas.html": "7a6188cdbb8d9fa79ae264e6cf99ce539ad53a756d3b5c311b961afe14ee1d55",
     # 2026-12-26 (0.6.5): "publish it" goes live, after Claude says so; agents_live: false makes it a draft
     "instructions.html": "689d089d9360dcae92ed85048a9562402f4498e079475cbb8239f04cccc6cff3",
     "library.html": "64ad62aa83c1f8e627c841b350c0be57a7f38d18132df814a0d49ab8475c0253",

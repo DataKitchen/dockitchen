@@ -1,0 +1,174 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "pack list",
+ "description": "`dockitchen pack list [--updates] --json`: the workspace's packs from packs.lock, and pending requests.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "packs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "description": "the pack's packs.lock entry",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "source": {
+      "type": "string",
+      "description": "the repo it comes from"
+     },
+     "tag": {
+      "type": "string",
+      "description": "the ref asked for: a tag, branch, HEAD or commit"
+     },
+     "commit": {
+      "type": "string",
+      "description": "the commit that loads"
+     },
+     "approved_by": {
+      "type": "string",
+      "description": "the person who said yes"
+     },
+     "approved_at": {
+      "type": "string"
+     },
+     "requested_by": {
+      "type": "string",
+      "description": "the agent that asked, and for whom; empty when a person did it"
+     },
+     "used_by": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "the documents that used the pack (they keep their copies)"
+     },
+     "newest": {
+      "type": "string"
+     },
+     "update": {
+      "type": "boolean"
+     },
+     "error": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "source",
+     "tag",
+     "commit",
+     "approved_by",
+     "approved_at",
+     "requested_by"
+    ]
+   }
+  },
+  "requests": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "description": "a pending request an agent made",
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^r[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$"
+     },
+     "action": {
+      "enum": [
+       "add",
+       "update",
+       "remove"
+      ]
+     },
+     "name": {
+      "type": "string"
+     },
+     "source": {
+      "type": "string"
+     },
+     "ref": {
+      "type": "string"
+     },
+     "commit": {
+      "type": "string"
+     },
+     "from_ref": {
+      "type": "string"
+     },
+     "from_commit": {
+      "type": "string"
+     },
+     "adds": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "warnings": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "used_by": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "asked_at": {
+      "type": "string"
+     },
+     "agent": {
+      "type": "string",
+      "description": "the MCP client that asked"
+     },
+     "person": {
+      "type": "string",
+      "description": "the account it asked for"
+     },
+     "requested_by": {
+      "type": "string",
+      "description": "the agent and the account, as packs.lock records it"
+     }
+    },
+    "required": [
+     "id",
+     "action",
+     "name",
+     "source",
+     "asked_at",
+     "agent",
+     "requested_by"
+    ]
+   }
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "packs",
+  "requests"
+ ]
+}

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+import dockitchen
 from dockitchen import cli, portable
 from dockitchen.workspace import KEYS
 
@@ -155,6 +156,7 @@ def test_published_schemas_equal_the_packaged_files():
     pairs = {f"{n}.schema.json": pkg / "plugins" / "schemas" / f"{n}.schema.json"
              for n in ("manifest", "step-message", "findings")}
     pairs["template.schema.json"] = pkg / "engine" / "template_schema.json"
+    pairs["pack.schema.json"] = pkg / "packs" / "pack.schema.json"
     for name, packaged in pairs.items():
         published = DOCS / "reference" / "schemas" / name
         assert published.is_file(), f"{name} is not published under docs/reference/schemas/"
@@ -294,9 +296,9 @@ def test_mcp_docs_match_listing():
     build = _build_mcp_docs()
     page = (DOCS / "reference" / "mcp-tools.md").read_text(encoding="utf-8")
     assert build.generated_block(page) == build.render(mcp_tools.listing(versioned=True))
-    assert f"It has {len(mcp_tools.TOOLS)} tools" in page and len(mcp_tools.TOOLS) == 37
+    assert f"It has {len(mcp_tools.TOOLS)} tools" in page and len(mcp_tools.TOOLS) == 43
     assert build.admin_block(page) == build.admin_rendered()
-    assert "an admin sees 41 tools" in page
+    assert "an admin sees 47 tools" in page
     assert build.updated(page) == page
     assert "dockitchen mcp`" not in page and "stdin and stdout" not in page
 
@@ -341,7 +343,7 @@ def test_ai_tools_page_counts_the_tools_and_says_how_to_add_a_second_instance():
     `--respect-claims` entry went with it: the HTTP server has no per-client flags.)"""
     from dockitchen import mcp_tools
     text = (HOWTO / "use-it-from-ai-tools.md").read_text()
-    assert f"{len(mcp_tools.TOOLS)} tools" in text and len(mcp_tools.TOOLS) == 37
+    assert f"{len(mcp_tools.TOOLS)} tools" in text and len(mcp_tools.TOOLS) == 43
     assert "${user_config.server_url}/mcp" in text and "DOCKITCHEN_URL" not in text
     for line in ("/plugin marketplace add DataKitchen/dockitchen", "/plugin install dockitchen@dockitchen",
                  "/plugin configure dockitchen@dockitchen", "--config server_url="):
@@ -349,7 +351,7 @@ def test_ai_tools_page_counts_the_tools_and_says_how_to_add_a_second_instance():
     second = text.split("## Two instances", 1)[1].split("\n## ", 1)[0]
     assert "under its own name" in second and "claude mcp add --transport http dockitchen-mine" in second
     # Task 49: installing the command moved to the advanced page; the release pin is checked there
-    assert "@v0.6.5" in (HOWTO / "run-without-a-server.md").read_text()
+    assert f"@v{dockitchen.__version__}" in (HOWTO / "run-without-a-server.md").read_text()
 
 
 def test_packaged_skill_is_the_plugin_skill_and_drives_the_mcp_tools():
@@ -502,3 +504,15 @@ def test_every_docs_page_is_in_the_site_nav():
     listed = sorted(pages(cfg["nav"]))
     on_disk = sorted(p.relative_to(ROOT / "docs").as_posix() for p in (ROOT / "docs").rglob("*.md"))
     assert listed == on_disk
+
+
+def test_plugins_section_matches_the_manifest_schema():
+    """0.7 review: the `plugins` section says what a manifest needs now: only `kind` by schema, and `api` (a range) or
+    `api_version` for the plugin API."""
+    import json
+    schema = json.loads((ROOT / "src" / "dockitchen" / "plugins" / "schemas" / "manifest.schema.json").read_text())
+    text = WORKSPACE_FILE.read_text()
+    section = text.split("### `plugins`", 1)[1].split("\n## ", 1)[0]
+    assert schema["required"] == ["kind"]
+    assert "Only `kind` is required" in section
+    assert "`api`, a range" in section and "`api_version`" in section

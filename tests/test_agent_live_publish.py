@@ -489,18 +489,20 @@ def test_the_server_config_switch(tmp_path):
     assert config.publish_env(cfg)[live_gate.ENV_LIVE] == "1"
 
 
-def test_with_agents_live_a_terminal_is_not_asked(monkeypatch):
-    """A person at a terminal typed the command: nobody is asked, and no agent is recorded."""
+def test_with_agents_live_a_terminal_is_asked_and_no_agent_is_recorded(monkeypatch):
+    """A person at a terminal typed the command: 0.7 (decision A) asks them before a live publish; a yes publishes,
+    and no agent is recorded."""
     monkeypatch.delenv(live_gate.ENV, raising=False)
     monkeypatch.delenv(live_gate.ENV_LIVE, raising=False)
     monkeypatch.delenv(live_gate.AGENT_ENV, raising=False)
     monkeypatch.delenv("DOCKITCHEN_SERVER", raising=False)
     monkeypatch.delenv("DOCKITCHEN_SERVER_JOB", raising=False)
     monkeypatch.setattr(live_gate, "agents_live", lambda: True)
-    monkeypatch.setattr(sys, "stdin", _Tty(""))
+    monkeypatch.delenv(live_gate.YES_ENV, raising=False)
+    monkeypatch.setattr(sys, "stdin", _Tty("y\n"))
     monkeypatch.setattr(sys, "stderr", _Tty())
     assert live_gate.check("alpha", "web", "Web", "website", {"draft": "false"}, {"draft": "false"}, "Publish?")
-    assert sys.stderr.getvalue() == ""
+    assert sys.stderr.getvalue() == "Publish? [y/N] "
     assert live_gate.agent() is None
 
 
@@ -547,3 +549,59 @@ def test_cli_agent_may_replace_its_own_draft_with_the_switch_on(on):
     assert run(on, AGENT, "publish", jc.DOC, "--to", "web", "--set", "draft=true")[0] == 0
     code, _, text = run(on, AGENT, "publish", jc.DOC, "--to", "web", "--set", "draft=true")
     assert code == 0, text
+
+
+# -- 0.7, decision A: a person at a terminal is asked again before a live publish or a live takedown ----------------
+
+def test_a_person_at_a_terminal_is_asked_before_a_live_publish(monkeypatch):
+    from dockitchen import live_gate
+    for v in (live_gate.ENV, live_gate.AGENT_ENV, live_gate.YES_ENV, live_gate.ENV_LIVE):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setattr(live_gate, "agents_live", lambda: True)
+    monkeypatch.setattr(live_gate, "can_prompt", lambda: True)
+    monkeypatch.setattr(live_gate, "_over_live", lambda *a, **k: False)
+    asked = []
+    monkeypatch.setattr(live_gate, "ask", lambda q: asked.append(q) or False)
+    with pytest.raises(live_gate.Refused, match="you answered no"):
+        live_gate.check("alpha", "web", "Web", "website", None, {}, "Publish alpha live to Web?")
+    assert asked == ["Publish alpha live to Web?"]
+    monkeypatch.setattr(live_gate, "ask", lambda q: asked.append(q) or True)
+    assert live_gate.check("alpha", "web", "Web", "website", None, {}, "Publish alpha live to Web?") is True
+    asked.clear()           # a draft over nothing live: no question
+    assert live_gate.check("alpha", "web", "Web", "website", None, {"draft": "true"}, "q") is True and asked == []
+    monkeypatch.setattr(live_gate, "ask", lambda q: pytest.fail("--yes answers it"))
+    monkeypatch.setenv(live_gate.YES_ENV, "1")
+    assert live_gate.check("alpha", "web", "Web", "website", None, {}, "q") is True
+    monkeypatch.delenv(live_gate.YES_ENV)
+    monkeypatch.setenv(live_gate.AGENT_ENV, "mcp")         # an agent with a terminal is not a person: not asked
+    assert live_gate.check("alpha", "web", "Web", "website", None, {}, "q") is True
+    monkeypatch.delenv(live_gate.AGENT_ENV)
+    monkeypatch.setattr(live_gate, "can_prompt", lambda: False)     # no terminal: an agent, live as 0.6.5 allows
+    assert live_gate.check("alpha", "web", "Web", "website", None, {}, "q") is True
+
+
+def test_a_person_at_a_terminal_is_asked_before_a_live_takedown(monkeypatch):
+    from dockitchen import live_gate, unpublish
+    for v in (live_gate.ENV, live_gate.AGENT_ENV, live_gate.YES_ENV, live_gate.ENV_LIVE):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setattr(live_gate, "agents_live", lambda: True)
+    monkeypatch.setattr(live_gate, "can_prompt", lambda: True)
+    asked = []
+    monkeypatch.setattr(live_gate, "ask", lambda q: asked.append(q) or False)
+    with pytest.raises(unpublish.Refused, match="you answered no"):
+        unpublish._person_for_a_live_post("alpha", "Web", [{"path": "p"}])
+    assert asked == ["Take alpha off Web? It is live there."]
+    unpublish._person_for_a_live_post("alpha", "Web", [{"draft": True}])        # a draft: never asked
+    monkeypatch.setenv(live_gate.YES_ENV, "1")
+    unpublish._person_for_a_live_post("alpha", "Web", [{"path": "p"}])
+    monkeypatch.delenv(live_gate.YES_ENV)
+    monkeypatch.setattr(live_gate, "can_prompt", lambda: False)
+    unpublish._person_for_a_live_post("alpha", "Web", [{"path": "p"}])           # an agent with no terminal: allowed
+    assert len(asked) == 1
+
+
+def test_publish_and_unpublish_take_yes():
+    from dockitchen.engine import cli as ecli
+    ap = ecli._parser()
+    assert ap.parse_args(["publish", "alpha", "--to", "web", "--yes"]).yes is True
+    assert ap.parse_args(["unpublish", "alpha", "--from", "web", "--yes"]).yes is True

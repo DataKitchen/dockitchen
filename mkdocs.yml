@@ -43,12 +43,14 @@ nav:
   - Why we built it: explanation/why-we-built-it.md
   - Try it:
       - Install on your laptop: how-to/install-on-your-laptop.md
+      - Install a plugin: how-to/install-a-plugin.md
       - Get help: how-to/get-help.md
       - Verify a release: how-to/verify-a-release.md
   - Use it:
       - The web app: how-to/use-the-app.md
       - Claude Code: how-to/use-it-from-ai-tools.md
       - Comment and claim: how-to/comment-and-claim.md
+      - Ask for a human review: how-to/ask-for-a-human-review.md
       - Start from the example: how-to/start-from-the-example.md
       - Set it up for a team: how-to/set-it-up-for-a-team.md
       - Connect a repo: how-to/connect-a-repo.md
@@ -67,7 +69,13 @@ nav:
       - Write a reviewer: how-to/write-a-reviewer.md
       - Write a step: how-to/write-a-step.md
       - Write a destination: how-to/write-a-destination.md
+      - Write and share a plugin: how-to/write-and-share-a-plugin.md
+      - Publish to WordPress: how-to/publish-to-wordpress.md
+      - Publish to Ghost: how-to/publish-to-ghost.md
+      - Find packs and plugins: how-to/find-packs.md
       - Share settings across your organization: how-to/share-settings-across-your-organization.md
+      - Share a pack: how-to/share-a-pack.md
+      - Add and update packs: how-to/add-and-update-packs.md
       - How organization packs work: explanation/organization-packs.md
       - Make many documents: how-to/make-many-documents.md
       - Workspaces: how-to/workspaces.md
@@ -81,6 +89,8 @@ nav:
       - JSON output: reference/json-output.md
       - Workspace file: reference/workspace-file.md
       - Org pack file: reference/org-pack-file.md
+      - Pack file: reference/pack-file.md
+      - Pack index: reference/pack-index.md
       - User config: reference/user-config.md
       - Document files: reference/document-files.md
       - Plugin API: reference/plugin-api.md

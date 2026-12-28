@@ -169,6 +169,7 @@ def submit(executor, req: jobs.JobRequest) -> dict:
                                                            f"--doc-sha={sha}"]], backend="", estimate_calls=0)
     from sqlalchemy.orm import Session
     with Session(executor.engine) as session:
+        _refuse_held(session, req, target, step)
         draft = _refuse_live_publish(session, req, target, step)
         if draft:
             out = _submit(session, executor, new, {**_record(new, target, step), "draft": True, **_agent(req)})
@@ -191,6 +192,18 @@ def _refused(session, req: jobs.JobRequest, action: str, reason: str, **fields) 
     return MCPUserError(reason)
 
 
+def _refuse_held(session, req: jobs.JobRequest, target: str, step: str) -> None:
+    """A live MCP publish a human review holds (0.7, human_review.held): MCPUserError naming who it waits for, with
+    its `publish_refused` audit row, before a job is queued. After a yes, the yes's settings go underneath the
+    request's own (D4), as the publish will. A real draft goes on (the job checks again)."""
+    from dockitchen import human_review
+    asked = {k[5:]: v for k, v in req.files.items() if k.startswith("note-")}
+    held, waits_for = human_review.held(req.doc, step, target, asked)
+    if held:
+        raise _refused(session, req, "publish_refused", held, target=target, step=step,
+                       **({"waits_for": waits_for} if waits_for else {}))
+
+
 def _refuse_live_publish(session, req: jobs.JobRequest, target: str, step: str) -> bool:
     """Will this MCP publish be a draft? With `agents_live` (the default) it goes as its settings say: a draft only
     when they (the request's, the destination's or the template's) say `draft: true`, and a draft over a live post is
@@ -206,7 +219,9 @@ def _refuse_live_publish(session, req: jobs.JobRequest, target: str, step: str) 
     except SystemExit:
         r = None
     if live_gate.agents_live():
-        draft = live_gate.is_draft(asked) or (r is not None and live_gate.is_draft(r["settings"]))
+        # the destination's default counts (Ghost and WordPress make a draft unless told draft: false)
+        draft = (live_gate.is_draft(live_gate.with_default(r["publisher"], r["settings"])) if r is not None
+                 else live_gate.is_draft(asked))
         if draft and r is not None and live_gate._over_live(req.doc, target, r["publisher"], r["settings"]):
             # a draft over a live post takes it down: an agent does that with unpublish (unpublish_live_by_agent)
             raise _refused(session, req, "publish_refused", live_gate.draft_over_live(publish_queue._label(target)),

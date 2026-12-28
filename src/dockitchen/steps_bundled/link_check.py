@@ -14,7 +14,7 @@ import urllib.request
 from dockitchen import step_api
 
 MANIFEST = {
-    "name": "link-check", "api_version": 1, "kind": "step",
+    "name": "link-check", "api_version": step_api.API_VERSION, "kind": "step",
     "description": "Check every http(s) link with HEAD (GET on 405); broken links become warnings. The text is unchanged.",
     "command": ["{python}", "-m", "dockitchen.steps_bundled.link_check"],
     "files": ["link_check.py"], "timeout": 600, "reproducible": False, "_path": __file__,

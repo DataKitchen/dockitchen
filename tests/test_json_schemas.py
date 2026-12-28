@@ -64,6 +64,7 @@ def _commands() -> set[str]:
     """Every command: cli._parser()'s, the GROUPS' subcommands as `<group> <sub>`, minus jsonout.EXCLUDED."""
     from dockitchen import cli, jobs, publish_queue, setup_cli, site_cli, trust
     from dockitchen.engine import cli as engine_cli
+    from dockitchen.packs import cli as pack_cli
     top = next(a for a in cli._parser()._actions if isinstance(a, argparse._SubParsersAction))
     engine = next(a for a in engine_cli._parser()._actions if isinstance(a, argparse._SubParsersAction))
     subs = {"workspace": lambda: _choices(setup_cli.main, ["list"]),
@@ -73,6 +74,7 @@ def _commands() -> set[str]:
             "plugin": lambda: _choices(cli._plugin, []),
             "job": lambda: _choices(jobs.main, []),
             "trust": lambda: _choices(trust.main, []),
+            "pack": lambda: _choices(pack_cli.main, []),
             "connect": lambda: _choices(setup_cli.connect, []) | {"model"}}
     out = set()
     for name in top.choices:

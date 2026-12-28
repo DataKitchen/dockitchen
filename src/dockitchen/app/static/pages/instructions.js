@@ -295,6 +295,7 @@
         ['`review`', 'Have the review panel read the document. Starts a job.', '`doc`, `after` (optional), `reviewers` (optional), `version`'],
         ['`apply_points`', 'Apply the review points you chose, one per line. Starts a job.', '`doc`, `review_step`, `points`, `version`'],
         ['`edit`', 'Change one paragraph, from the version you read it at; a conflict is answered, not written. No model call. Starts a job.', '`doc`, `version`, `paragraph`, `text`, `on_conflict` (optional)'],
+        ['`edit_many`', 'Change several paragraphs in one step and one job, each checked like `edit`; any conflict writes nothing and lists them all. No model call. Starts a job.', '`doc`, `version`, `edits`, `on_conflict` (optional)'],
         ['`rebuild`', 'Make the changes the open comments ask for, then resolve them. Starts a job.', '`doc`, `version`, `comments` (optional)']
       ]);
       s.append(P('A write on an existing document names the `version` you read (the `main` step `status` reports); see `docs/reference/mcp-tools.md`, Document versions.'));
@@ -314,6 +315,11 @@
       group('Publish', [
         ['`request_publish`', 'Publish a step to a destination, live unless its settings say `draft: true`; recorded as the agent\'s, for you, and a live one in the audit log. With `publish: agents_live: false` it makes a draft only, and is refused for `draft: false`, a destination that cannot hold a draft, or a post that is live. On this server it runs at once, as a job.', '`doc`, `version`, then optional `target`, `step`, `settings`'],
         ['`unpublish`', 'Take the document off a destination that can unpublish, a live post too; its file is kept. With `publish: agents_live: false`, only a draft an agent published. A job.', '`doc`, `target`, then optional `head`'],
+        ['`request_review`', 'Ask a person (not you) to review the document before it goes live to a destination. Nobody publishes it live until they accept it in the web app or you cancel. At once.', '`doc`, `reviewer`, `to`, then optional `due`, `note`, `settings`'],
+        ['`reviews_waiting`', 'The review requests waiting for you, and the ones you asked. At once.', 'none'],
+        ['`review_cancel`', 'Cancel a review request you asked. At once.', '`doc`, `id`'],
+        ['`review_move`', 'Ask someone else to do a review you asked for. At once.', '`doc`, `id`, `reviewer`'],
+        ['`request_pack`', 'Ask for a pack (reviewers, voices, templates) to be added, updated or removed. Nothing changes until a person approves it on the Packs page (Settings, Packs). At once.', '`action` (add, update or remove), `pack`, then optional `ref`, `name`'],
       ]);
       group('Comments and claims', [
         ['`comment_add`', 'Comment on a document, or ask someone to act.', '`doc`, `body`, then optional `step`, `target`, `quote`, `request`, `assign`, `due`'],
@@ -332,7 +338,7 @@
       ]);
       s.append(
         H3('Long steps run as jobs'),
-        OL(['`draft`, `run_step`, `review`, `apply_points`, `edit`, `rebuild`, `make_image` and `request_publish` start a job and answer at once with its id. The job also shows in **Jobs** here.',
+        OL(['`draft`, `run_step`, `review`, `apply_points`, `edit`, `edit_many`, `rebuild`, `make_image` and `request_publish` start a job and answer at once with its id. The job also shows in **Jobs** here.',
             'Call `job_status` until it is no longer `queued` or `running`.',
             'Call `job_result` for the step it made.']),
         P('`branch`, `loop` and `replay` answer their plan and its model calls with `yes: false` and change nothing. They start a job only with `yes: true`, so the agent shows you the plan and asks first. One job runs on a document at a time.'),

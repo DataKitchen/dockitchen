@@ -215,7 +215,8 @@ def test_notify_bare_on_loads(tmp_path):
 
 
 @pytest.mark.parametrize("rules, msg", [
-    ("  - on: [job_failed]\n    kind: email\n    secret: X\n", "kind must be slack or webhook"),
+    ("  - on: [job_failed]\n    kind: email\n    secret: X\n", "kind 'email' is not a notifier this server runs"),
+    ("  - on: [job_failed]\n    kind: e mail\n    secret: X\n", "kind must be a notifier's name"),
     ("  - on: [deploy]\n    kind: slack\n    secret: X\n", "unknown event 'deploy'"),
     ("  - slack\n", "must be a mapping"),
     ("  - on: [job_failed]\n    kind: slack\n    url: https://hooks.example.test/x\n", "put the URL in a secret"),
@@ -308,6 +309,42 @@ def test_bad_publish_setting_refused(tmp_path, raw, msg):
         config.load(ns(write(tmp_path, f"state_dir: {tmp_path}/s\n{raw}")), {})
 
 
+def test_publish_secrets_and_private_hosts(tmp_path):
+    """0.7 P0: `publish.secrets` binds a PUBLISH_* secret to one host; `publish.allow_private_hosts` lists the
+    exceptions to the public-address rule. Both reach the server and its workers as JSON variables."""
+    import json
+
+    from dockitchen.backends import env as backend_env
+    raw = ("publish:\n  secrets: {PUBLISH_GHOST_KEY: Ghost.Example.com, PUBLISH_HOOK: '10.0.0.5'}\n"
+           "  allow_private_hosts: [wiki.internal, 10.20.0.0/16, '::1', 192.168.1.9]\n")
+    cfg = config.load(ns(write(tmp_path, f"state_dir: {tmp_path}/s\n{raw}")), {})
+    assert cfg.publish.secrets == {"PUBLISH_GHOST_KEY": "ghost.example.com", "PUBLISH_HOOK": "10.0.0.5"}
+    assert cfg.publish.allow_private_hosts == ("wiki.internal", "10.20.0.0/16", "::1", "192.168.1.9")
+    env = config.publish_env(cfg)
+    assert json.loads(env["DOCKITCHEN_PUBLISH_SECRET_HOSTS"]) == cfg.publish.secrets
+    assert json.loads(env["DOCKITCHEN_PUBLISH_ALLOW_PRIVATE"]) == list(cfg.publish.allow_private_hosts)
+    assert set(backend_env.tuning(env)) >= {"DOCKITCHEN_PUBLISH_SECRET_HOSTS", "DOCKITCHEN_PUBLISH_ALLOW_PRIVATE"}
+
+
+@pytest.mark.parametrize("raw, msg", [
+    ("publish: {secrets: [PUBLISH_X]}\n", "publish.secrets must map"),
+    ("publish: {secrets: {ANTHROPIC_API_KEY: api.example.com}}\n", "not a variable that starts with PUBLISH_"),
+    ("publish: {secrets: {publish_x: a.example.com}}\n", "not a variable that starts with PUBLISH_"),
+    ("publish: {secrets: {PUBLISH_X: 'https://a.example.com'}}\n", "must be a host such as"),
+    ("publish: {secrets: {PUBLISH_X: 'a.example.com:443'}}\n", "must be a host such as"),
+    ("publish: {secrets: {PUBLISH_X: 3}}\n", "must be a host such as"),
+    ("publish: {allow_private_hosts: wiki.internal}\n", "must be a list"),
+    ("publish: {allow_private_hosts: ['http://wiki.internal/']}\n", "must be a host name, an address or a network"),
+    ("publish: {allow_private_hosts: [10.0.0.0/99]}\n", "is not a network"),
+    ("publish: {allow_private_hosts: [169.254.169.254]}\n", "cloud metadata address"),
+    ("publish: {allow_private_hosts: ['fd00:ec2::254']}\n", "cloud metadata address"),
+    ("publish: {allow_private_hosts: [169.254.0.0/16]}\n", "holds a cloud metadata address"),
+])
+def test_bad_publish_network_setting_refused(tmp_path, raw, msg):
+    with pytest.raises(ValueError, match=msg):
+        config.load(ns(write(tmp_path, f"state_dir: {tmp_path}/s\n{raw}")), {})
+
+
 def test_publish_site_repo_must_be_a_clone_of_its_own(tmp_path):
     """A folder inside another repo (the workspace, say) is refused: the server would push that repo."""
     import subprocess
@@ -332,3 +369,27 @@ def test_site_repo_setting_reaches_workers_and_the_workspace(tmp_path, monkeypat
     assert workspace.settings(tmp_path).site_repo == tmp_path / "server-site"
     assert backend_env.tuning()["DOCKITCHEN_SITE_REPO"] == str(tmp_path / "server-site")
     assert backend_env.tuning()["DOCKITCHEN_SITE_PUSH"] == "main"
+
+
+def test_packs_allow_urls_is_checked_when_the_config_loads(tmp_path):
+    """0.7 (decision C): `packs: allow_urls:` lists pack repos a team server takes from outside a trusted index."""
+    import argparse
+
+    import pytest
+    import yaml
+
+    from dockitchen.server import config as server_config
+
+    def load(packs):
+        p = tmp_path / "c.yaml"
+        p.write_text(yaml.safe_dump({"instance": "team", "packs": packs}))
+        return server_config.load(argparse.Namespace(config=str(p)))
+    cfg = load({"allow_urls": ["https://git.example.com/team/seo-pack", "git@git.example.com:team/legal.git"]})
+    assert cfg.pack_urls == ("https://git.example.com/team/seo-pack", "git@git.example.com:team/legal.git")
+    assert "DOCKITCHEN_PACKS_ALLOW_URLS" in server_config.packs_env(cfg)
+    for bad, msg in ((["http://git.example.com/x"], "https"), (["https://me:tok@git.example.com/x"], "token"),
+                     (["/srv/packs/x"], "not a folder"), ("https://x", "list"), ([""], "not a git URL")):
+        with pytest.raises(ValueError, match=msg):
+            load({"allow_urls": bad})
+    with pytest.raises(ValueError, match="unknown keys"):
+        load({"allow": []})

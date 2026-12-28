@@ -27,6 +27,8 @@ FORWARDING = {
     "serve": ("server.cli", "run the DocKitchen server for one instance: --config FILE [--single-user] [--state-dir] [--bind]"),
     "check-writer": ("onlywriter", "warn about commits that changed a team document outside the server (--base, --head, --signers; warn-only)"),
     "audit": ("audit", "list everything in the workspace that can run code and every network host DocKitchen will talk to"),
+    "pack": ("packs.cli", "content packs (reviewers, voices, templates): add, update, remove, list, use; new, share; check <path> runs the pack rules on a folder"),
+    "search": ("packs.search_cli", "find packs and plugins in the public index and the workspace's private indexes"),
     "start": ("start_cmd", "open DocKitchen on this computer: makes ~/DocKitchen the first time, then starts it and opens your browser"),
 }
 
@@ -61,8 +63,11 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_parser(choice.dest, help=choice.help)
     for name, (_, help) in {**FORWARDING, **SETUP}.items():
         sub.add_parser(name, help=help)
-    sub.add_parser("plugins", help="list the backend, step and destination plugins and where each came from ([--json])")
-    sub.add_parser("plugin", help="check a plugin against its contract: check <name> [--kind backend|step|destination]")
+    sub.add_parser("plugins", help="list the plugins of every kind (backend, step, destination, image_maker, notifier), "
+                                   "where each came from and whether it may run ([--config FILE] [--json])")
+    from dockitchen.plugins.registry import KINDS as PLUGIN_KINDS
+    sub.add_parser("plugin", help=f"plugin tools: check <name> [--kind {'|'.join(PLUGIN_KINDS)}] runs the contract "
+                                  f"checks; new <kind> <name> makes a starter package")
     sub.add_parser("workspace", help="show the workspace and its paths ([--json]); list | add | use | remove")
     sub.add_parser("hook", help="run a Claude Code hook: " + ", ".join(HOOKS) + " (exits 0; silent without a usable workspace)")
     return ap
@@ -149,14 +154,16 @@ def _hook(argv: list[str]) -> int:
         print(f"dockitchen hook: unknown hook {name!r}; known: {', '.join(HOOKS)}", file=sys.stderr)
         return 2
     saved = os.environ.get(workspace.ENV)
+    from dockitchen.plugins import registry
     try:
         if flag is not None:
             os.environ[workspace.ENV] = str(workspace.resolve(flag))
-        s = workspace.settings()
-        if not workspace.requires_status(s, __version__)["ok"]:
-            return 0
-        module = importlib.import_module(f"dockitchen.hooks.{HOOKS[name][0]}")
-        module.main()
+        with registry.no_clash_scan():      # a hook runs on every tool call: no built-in name clash scan
+            s = workspace.settings()
+            if not workspace.requires_status(s, __version__)["ok"]:
+                return 0
+            module = importlib.import_module(f"dockitchen.hooks.{HOOKS[name][0]}")
+            module.main()
     except (Exception, SystemExit):     # no workspace, an unknown one, a broken file: a hook never fails the session
         pass
     finally:
@@ -261,12 +268,15 @@ def first_run_offer() -> int | None:
 
 def _with_publishers_map(won: list, lost: list) -> tuple[list, list]:
     """A `publishers:` map entry (workspace or pack) wins over every destination plugin of its name at publish time
-    (publishers.get_publisher, Ruling T8a): list it as `publishers:<path>` and the registry's winner as shadowed."""
+    (publishers.get_publisher, Ruling T8a), except a built-in, which always wins (0.7, decision B: the entry is listed
+    as refused, publishers.map_clashes): list it as `publishers:<path>` and the registry's winner as shadowed."""
+    from dockitchen import publishers
     from dockitchen.plugins import registry
     from dockitchen.workspace import current
     s = current()
+    clash = {e.name for e in publishers.map_clashes()}
     legacy = {name: registry.Plugin(name, "destination", registry.API_VERSION, f"publishers:{path}", None)
-              for name, path in (s.publishers if s is not None else {}).items()}
+              for name, path in (s.publishers if s is not None else {}).items() if name not in clash}
     if not legacy:
         return won, lost
     out, extra = [], []
@@ -281,29 +291,75 @@ def _with_publishers_map(won: list, lost: list) -> tuple[list, list]:
     return out, [*extra, *lost]
 
 
-def _plugins(argv: list[str]) -> int:
-    """`dockitchen plugins [--json]`: one `kind name source` line per plugin that won (a `publishers:` map entry wins
-    over a destination plugin of its name), then what it shadowed."""
-    import json
+def _notify_refusals(cfg) -> list:
+    """A `notify:` rule (the workspace's, and with --config that server config's) whose kind names no notifier that
+    may run here, as registry.PluginError rows: the workspace loads with any well-formed kind (0.7 review), so this
+    and `doctor` say which rules send nothing."""
+    from dockitchen import notify
     from dockitchen.plugins import registry
-    ap = argparse.ArgumentParser(prog="dockitchen plugins", description="List the plugins and where each came from.")
+    from dockitchen.workspace import current
+    s = current()
+    sets = [("notify:", s.notify if s is not None else ())]
+    if cfg is not None:
+        try:
+            sets.append((f"notify:{cfg.config_path} ", notify.rules_from(list(cfg.notify))))
+        except Exception:  # noqa: BLE001 - the config loaded, so its rules are good
+            pass
+    return [registry.PluginError(r.kind, f"no notifier {r.kind} (secret {r.secret}): {why}; its notifications are "
+                                         f"not sent", "notifier", f"{head}entry {n}")
+            for head, rules in sets for n, r, why in notify.rule_refusals(rules)]
+
+
+def _plugins(argv: list[str]) -> int:
+    """`dockitchen plugins [--config FILE] [--json]`: one `kind name source  (allowed: why)` line per plugin that won (a
+    `publishers:` map entry wins over a destination plugin of its name), then what it shadowed, what the server's
+    allowlist blocked and what was refused. `--config` judges installed plugins by that server config's allowlist."""
+    import json
+    import os
+    from dockitchen.plugins import allow, registry
+    ap = argparse.ArgumentParser(prog="dockitchen plugins",
+                                 description="List the plugins, where each came from and whether it may run.")
+    ap.add_argument("--config", metavar="FILE", help="a server config: show what that server's plugins: allow: lets run")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
+    cfg = None
+    if args.config:
+        from dockitchen.server import config as server_config
+        try:
+            cfg = server_config.load(argparse.Namespace(config=args.config))
+        except (OSError, ValueError) as e:
+            print(f"dockitchen plugins: {args.config}: {e}", file=sys.stderr)
+            return 2
+        value = allow.env_value(server_config.plugins_allow(cfg))
+        os.environ.pop(allow.ENV, None)
+        if value is not None:
+            os.environ[allow.ENV] = value
+        registry._reset()
     won, lost = _with_publishers_map(registry.all_plugins(), registry.shadowed())
-    bad = registry.refused()
+    from dockitchen import publishers
+    refused = registry.refused()
+    bad = [e for e in refused if not isinstance(e, registry.PluginBlocked)] + publishers.map_clashes() \
+        + _notify_refusals(cfg if args.config else None)
+    blocked = [e for e in refused if isinstance(e, registry.PluginBlocked)]
     if args.json:
-        row = lambda p: {"kind": p.kind, "name": p.name, "source": p.source, "api_version": p.api_version}  # noqa: E731
-        print(json.dumps({"plugins": [row(p) for p in won],
+        row = lambda p: {"kind": p.kind, "name": p.name, "source": p.source, "api_version": p.api_version,  # noqa: E731
+                         "api": p.api}
+        err = lambda e: {"name": e.name, "kind": e.kind, "source": e.source, "reason": e.reason}  # noqa: E731
+        print(json.dumps({"plugins": [{**row(p), "allowed": True, "why": allow.why(p.source)} for p in won],
                           "shadowed": [{**row(w), "shadows": row(l)} for w, l in lost],
-                          "refused": [{"name": e.name, "kind": e.kind, "source": e.source, "reason": e.reason}
-                                  for e in bad]}, indent=2))
+                          "blocked": [err(e) for e in blocked],
+                          "refused": [err(e) for e in bad]}, indent=2))
         return 0
     for p in won:
-        print(f"{p.kind} {p.name} {p.source}")
+        print(f"{p.kind} {p.name} {p.source}  (allowed: {allow.why(p.source)})")
     if lost:
         print("shadowed:")
         for w, l in lost:
             print(f"  {l.kind} {l.name} {l.source} (shadowed by {w.source})")
+    if blocked:
+        print("blocked:")
+        for e in blocked:
+            print(f"  {e.kind or '?'} {e.name} {e.source or '?'}: {e.reason}")
     if bad:
         print("refused:")
         for e in bad:
@@ -327,7 +383,8 @@ def _defaults_maker_problems(name: str) -> list[str]:
 
 
 def _plugin(argv: list[str]) -> int:
-    """`dockitchen plugin check <name> [--kind K]`: run the contract checks; exit 1 and print each problem."""
+    """`dockitchen plugin check <name> [--kind K]`: run the contract checks; exit 1 and print each problem. `plugin new`
+    goes to plugin_kit.command."""
     from dockitchen.plugins import registry
     from dockitchen.testing import contract
     ap = argparse.ArgumentParser(prog="dockitchen plugin", description="Plugin tools.")
@@ -335,6 +392,11 @@ def _plugin(argv: list[str]) -> int:
     c = sp.add_parser("check", help="check a plugin against its contract (no model or network call)")
     c.add_argument("name")
     c.add_argument("--kind", choices=registry.KINDS, help="only this kind (default: every kind that has the name)")
+    sp.add_parser("new", help="make a starter package for a plugin: new <kind> <name> [--dir FOLDER] (0.7 P4)",
+                  add_help=False)
+    if argv and argv[0] == "new":
+        from dockitchen import plugin_kit
+        return plugin_kit.command(argv[1:])
     args = ap.parse_args(argv)
     problems = contract.check(args.name, args.kind) + _defaults_maker_problems(args.name)
     notes = contract.notes(args.name, args.kind)

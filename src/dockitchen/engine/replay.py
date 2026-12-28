@@ -20,7 +20,7 @@ from typing import Optional
 from dockitchen.engine.config import doc_paths
 from dockitchen.engine.graph import SEED, Graph
 from dockitchen.engine.runner import WRITING, Stop, _is_image_making, edit_base, plugin_answers, run_step, step_inputs
-from dockitchen.engine.steps import Step, delete_step, get_current, list_steps, save_step, set_current
+from dockitchen.engine.steps import NO_REPLAY, Step, delete_step, get_current, list_steps, save_step, set_current
 from dockitchen.engine.store import latest_document, latest_run, stale_steps
 from dockitchen.engine import memo
 
@@ -46,7 +46,7 @@ def _load(doc: str, step_id: str) -> Step:
 def model_calls(step: Step) -> int:
     """Model calls one run of this step makes (image-backend calls are not model calls). A plugin step: the calls its
     latest run recorded (0 before it ran)."""
-    if step.action in ("edit", "revert", "python", "publish", "guard") or _is_image_making(step):
+    if step.action in ("edit", "revert", "python", "publish", "guard", "human-review") or _is_image_making(step):
         return 0
     if step.action == "score":
         return 1
@@ -54,12 +54,20 @@ def model_calls(step: Step) -> int:
         return 2
     if step.action == "review":
         from dockitchen.engine.personas import engine_of
-        return sum(1 for r in step.reviewers if not engine_of(r))     # an engine reviewer (Sapling) is no model call
+        doc = _doc_of(step)          # a pack reviewer: the document's snapshot first, never the installed pack alone
+        return sum(1 for r in step.reviewers if not engine_of(r, doc))   # an engine reviewer (Sapling) is no model call
     if step.action in WRITING:
         return 1
     if step.action == "plugin":
         return len(plugin_answers(run)) if (run := _recorded_run(step)) is not None else 0
     return 0
+
+
+def _doc_of(step: Step) -> Optional[str]:
+    """The document a step loaded from its file belongs to (writing/<doc>/recipe/steps/<file>), else None."""
+    if step.path is None:
+        return None
+    return Path(step.path).resolve().parent.parent.parent.name
 
 
 def _recorded_run(step: Step):
@@ -76,7 +84,7 @@ def _recorded_run(step: Step):
 
 
 def _plan(graph: Graph, ids: list[str], doc: Optional[str] = None) -> ReplayPlan:
-    steps = [i for i in ids if graph.steps[i].action != "publish"]
+    steps = [i for i in ids if graph.steps[i].action not in NO_REPLAY]
     matching = attribution_calls(doc, [graph.steps[i] for i in steps]) if doc else 0
     return ReplayPlan(steps, sum(model_calls(graph.steps[i]) for i in steps) + matching, matching)
 
@@ -106,7 +114,7 @@ def plan_replay(doc: str, from_step: str) -> ReplayPlan:
 def plan_stale(doc: str, from_step: str) -> ReplayPlan:
     """plan_replay, keeping only the steps that are stale now."""
     g = _graph(doc)
-    current = {i: step_inputs(doc, i) for i in g.order() if g.steps[i].action != "publish"}
+    current = {i: step_inputs(doc, i) for i in g.order() if g.steps[i].action not in NO_REPLAY}
     stale = stale_steps(doc, g, current)
     return _plan(g, [i for i in _subtree(g, from_step) if i in stale], doc)
 
@@ -171,6 +179,9 @@ def execute_replay(doc: str, plan: ReplayPlan, backend) -> list[Stop]:
 def retarget(doc: str, step_id: str, new_target: str) -> None:
     """Re-point a step whose target is gone at another element or section."""
     st = _load(doc, step_id)
+    if st.scope == "paragraphs":
+        raise ValueError(f"{step_id} is a batch edit of {st.target}: it cannot be re-pointed at one target; keep it "
+                         f"(keep-edit), drop it, or add a new edit")
     st.target = new_target
     save_step(st)
 
@@ -181,7 +192,21 @@ def keep_edit(doc: str, step_id: str) -> None:
     parent = latest_document(doc, st.after)
     if parent is None:
         raise RuntimeError(f"parent {st.after} has not run")
-    st.base = edit_base(parent, st.scope, st.target)
+    if st.scope == "paragraphs":        # a batch edit (0.7): every entry re-pinned, then the step's own base
+        from dockitchen.engine import edits
+        items = edits.entries(st.body)
+        known = set(parent.ids())
+        gone = [e["target"] for e in items if edits.element_key(e["target"]) not in known]
+        if gone:
+            raise ValueError(f"{step_id} is a batch edit and {', '.join(gone)} {'is' if len(gone) == 1 else 'are'} "
+                             f"gone from the document of {st.after}, so there is nothing to keep "
+                             f"{'it' if len(gone) == 1 else 'them'} on: turn the step into a revise (edit-to-revise), "
+                             f"or drop the step")
+        for e in items:
+            e["base"] = edit_base(parent, e.get("scope") or edits.scope_of(e["target"]), e["target"])
+        st.body, st.base = edits.dump(items), edits.batch_base(items)
+    else:
+        st.base = edit_base(parent, st.scope, st.target)
     save_step(st)
 
 
@@ -210,4 +235,6 @@ def edit_to_revise(doc: str, step_id: str, comments: str) -> None:
     st.action = "revise"
     st.body = comments if comments.endswith("\n") else comments + "\n"
     st.base = None
+    if st.scope == "paragraphs":        # a batch edit becomes a revise of the whole document
+        st.scope, st.target = "document", None
     save_step(st)

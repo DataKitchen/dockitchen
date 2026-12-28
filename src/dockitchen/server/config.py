@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import json
 import os
 import re
 from dataclasses import dataclass, field, fields
@@ -56,10 +57,14 @@ class PublishSetting:
     files into the clone and nothing more) or the branch a website publish commits and pushes to, such as `main`
     (sitepush.py). The push credential is never here: it is the service account's git setup. `agents_live`: may an
     agent (MCP, a job no person started) publish live and take a live post down (0.6.5, the default)? false brings back
-    0.6.2's gate, drafts only (live_gate.py); the workspace file's `publish: agents_live: false` does too."""
+    0.6.2's gate, drafts only (live_gate.py); the workspace file's `publish: agents_live: false` does too.
+    `secrets` (0.7 P0): {`PUBLISH_*` name: the one host a destination may send it to}. `allow_private_hosts`: host
+    names, addresses and CIDR networks a destination may reach although they are not public (publishers/net.py)."""
     site_repo: Path | None = None
     push: str = "off"
     agents_live: bool = True
+    secrets: Mapping[str, str] = field(default_factory=dict)
+    allow_private_hosts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -99,6 +104,9 @@ class ServerConfig:
     laptop: bool = False                # `dockitchen start`'s server: one person on this computer (server/laptop.py)
     config_path: Path | None = None     # the config file this was loaded from (None: no file)
     welcome: bool = True        # `welcome: false` hides the Welcome screen for everyone
+    plugins: tuple[str, ...] | None = None      # `plugins: allow:` as written; None: no `plugins:` key (plugins_allow)
+    pack_urls: tuple[str, ...] = ()     # `packs: allow_urls:` (0.7): pack repos a team server takes from outside an index
+    pack_public_index: str | None = None    # `packs: public_index:` (0.7): "off" or the public index's mirror; None: the default
 
     @property
     def session_cookie(self) -> str:
@@ -184,6 +192,86 @@ def trust_env(cfg: ServerConfig, environ: Mapping[str, str] = os.environ) -> dic
     return {}
 
 
+def plugins_allow(cfg: ServerConfig) -> tuple[str, ...] | None:
+    """The installed plugins this server runs (plugins/allow.py): its `plugins: allow:` list; with no `plugins:` key,
+    none on a server, and every one in laptop mode (one person on their own computer, as `pip` already asked them).
+    None means no allowlist."""
+    if cfg.plugins is not None:
+        return cfg.plugins
+    return None if cfg.laptop else ()
+
+
+def plugins_env(cfg: ServerConfig) -> dict[str, str]:
+    """What the server puts in its own environment for itself and its workers: DOCKITCHEN_PLUGINS_ALLOW, or {} when
+    there is no allowlist (the caller then takes the variable out, so a value left in the shell cannot loosen it)."""
+    from dockitchen.plugins import allow
+    value = allow.env_value(plugins_allow(cfg))
+    return {} if value is None else {allow.ENV: value}
+
+
+def _public_index(raw: Any) -> str | None:
+    """`packs: {public_index: off | <git URL>}` (0.7): turn the public pack index off, or read a mirror of it. None
+    (no key): the default public index."""
+    if raw is None or not isinstance(raw, Mapping) or raw.get("public_index") is None:
+        return None
+    v = raw["public_index"]
+    if v is False or (isinstance(v, str) and v.strip().lower() == "off"):
+        return "off"
+    if not isinstance(v, str) or not v.strip():
+        raise ValueError("packs.public_index: off, or the git URL of a mirror of the public index")
+    from dockitchen.packs import PackError, fetch
+    try:
+        fetch.protocol(v.strip())
+    except PackError as e:
+        raise ValueError(f"packs.public_index: {e}") from None
+    return v.strip()
+
+
+def _packs(raw: Any) -> tuple[str, ...]:
+    """`packs: {allow_urls: [...]}` (0.7, decision C): the pack repos a team server may add although no trusted index
+    lists them. Each an https:// or SSH git URL with no user name or token in it, checked when the config loads."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, Mapping):
+        raise ValueError("packs: must be a mapping, such as packs: {allow_urls: [https://git.example.com/team/pack]}")
+    unknown = set(raw) - {"allow_urls", "public_index"}
+    if unknown:
+        raise ValueError(f"packs: unknown keys {sorted(unknown)}")
+    urls = raw.get("allow_urls") or []
+    if isinstance(urls, str) or not isinstance(urls, (list, tuple)):
+        raise ValueError("packs.allow_urls must be a list of git URLs")
+    from dockitchen.packs.share import repo_problem
+    out = []
+    for u in urls:
+        if not isinstance(u, str) or not u.strip():
+            raise ValueError(f"packs.allow_urls: {u!r} is not a git URL")
+        u = u.strip()
+        low = u.lower()
+        why = repo_problem(u)
+        if why is None and not (low.startswith(("https://", "ssh://")) or re.match(r"\A[\w.-]+@[\w.-]+:", u)):
+            why = f"{u}: a pack repo on a git host (https:// or SSH), not a folder"
+        if why:
+            raise ValueError(f"packs.allow_urls: {why}")
+        out.append(u)
+    return tuple(out)
+
+
+PACKS_STATE = "packs"       # <state dir>/packs/: the instance's pack_fetched spool and the entries it audited
+
+
+def packs_env(cfg: ServerConfig) -> dict[str, str]:
+    """For the server and its workers: DOCKITCHEN_PACKS_ALLOW_URLS (packs/pull.py require_trusted), the config's
+    DOCKITCHEN_PUBLIC_INDEX (packs/index.py) and DOCKITCHEN_PACKS_STATE, this instance's own packs folder (the
+    `pack_fetched` spool, packs/__init__.py)."""
+    from dockitchen import packs
+    from dockitchen.packs import index, pull
+    out = {pull.ALLOW_URLS_ENV: json.dumps(list(cfg.pack_urls))} if cfg.pack_urls else {}
+    if cfg.pack_public_index is not None:
+        out[index.PUBLIC_ENV] = cfg.pack_public_index
+    out[packs.STATE_ENV] = str(Path(cfg.state_dir) / PACKS_STATE)
+    return out
+
+
 def _models(raw: Any) -> ModelSetting:
     raw = raw or {}
     if not isinstance(raw, Mapping):
@@ -241,16 +329,91 @@ def _publish(raw: Any) -> PublishSetting:
     live = raw.get("agents_live", True)
     if not isinstance(live, bool):      # a typo must not turn the gate off or on by accident
         raise ValueError(f"publish.agents_live must be true or false, not {live!r}")
-    return PublishSetting(site_repo=_path(raw.get("site_repo")), push=push, agents_live=live)
+    return PublishSetting(site_repo=_path(raw.get("site_repo")), push=push, agents_live=live,
+                          secrets=_publish_secrets(raw.get("secrets")),
+                          allow_private_hosts=_allow_private(raw.get("allow_private_hosts")))
 
 
-def _notify(raw: Any, src: str) -> tuple[Mapping[str, Any], ...]:
+_SECRET_NAME_RE = re.compile(r"PUBLISH_[A-Z0-9_]+")
+_HOST_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*")
+
+
+def _host_name(v: Any) -> str | None:
+    """`v` as a bare host (a name or an address, lowercased), or None when it is not one (a URL, a port, a path)."""
+    if not isinstance(v, str):
+        return None
+    host = v.strip().lower().rstrip(".")
+    try:
+        return str(ipaddress.ip_address(host.strip("[]")))
+    except ValueError:
+        return host if _HOST_RE.fullmatch(host) else None
+
+
+def _publish_secrets(raw: Any) -> dict[str, str]:
+    """`publish.secrets`: {PUBLISH_* name: host}, checked when the config loads."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise ValueError("publish.secrets must map a PUBLISH_* variable to the one host it may be sent to, such as "
+                         "PUBLISH_GHOST_KEY: ghost.example.com")
+    out = {}
+    for name, host in raw.items():
+        if not isinstance(name, str) or not _SECRET_NAME_RE.fullmatch(name):
+            raise ValueError(f"publish.secrets: {name!r} is not a variable that starts with PUBLISH_ (capitals, digits "
+                             f"and _)")
+        h = _host_name(host)
+        if h is None:
+            raise ValueError(f"publish.secrets.{name} must be a host such as ghost.example.com (no https://, port or "
+                             f"path), not {host!r}")
+        out[name] = h
+    return out
+
+
+def _allow_private(raw: Any) -> tuple[str, ...]:
+    """`publish.allow_private_hosts`: host names, addresses or CIDR networks; never a cloud metadata address."""
+    from dockitchen.publishers.net import METADATA
+    if raw is None:
+        return ()
+    if isinstance(raw, str) or not isinstance(raw, (list, tuple)):
+        raise ValueError("publish.allow_private_hosts must be a list of host names, addresses or networks, such as "
+                         "[wiki.internal, 10.20.0.0/16]")
+    out = []
+    for entry in raw:
+        text = str(entry).strip().lower() if isinstance(entry, str) else None
+        net = None
+        if text and "/" in text and "://" not in text:
+            try:
+                net = ipaddress.ip_network(text, strict=False)
+            except ValueError:
+                net = None
+            if net is None:
+                raise ValueError(f"publish.allow_private_hosts: {entry!r} is not a network such as 10.20.0.0/16")
+            if any(ip in net for ip in METADATA):
+                raise ValueError(f"publish.allow_private_hosts: {entry!r} holds a cloud metadata address, which a "
+                                 f"server never publishes to: list a narrower network")
+            out.append(str(net))
+            continue
+        h = _host_name(entry)
+        if h is None:
+            raise ValueError(f"publish.allow_private_hosts: {entry!r} must be a host name, an address or a network "
+                             f"(no https://, port or path)")
+        if h in {str(ip) for ip in METADATA}:
+            raise ValueError(f"publish.allow_private_hosts: {h} is a cloud metadata address, which a server never "
+                             f"publishes to")
+        out.append(h)
+    return tuple(out)
+
+
+def _notify(raw: Any, src: str, allow_entries: tuple[str, ...] | None = None) -> tuple[Mapping[str, Any], ...]:
     """`notify:` checked when the config loads, so a bad rule stops the start instead of an alert never being sent.
-    The entries are kept as written; whoever sends reads them with `notify.rules_from`."""
+    A rule's kind must be a bundled notifier or an installed plugin this config's allowlist (`allow_entries`, as
+    plugins_allow gives it) lets run, judged by name from package metadata: nothing is imported while the config
+    loads, before the allowlist is in force (0.7). The entries are kept as written; whoever sends reads them with
+    `notify.rules_from`."""
     from dockitchen import notify
     from dockitchen.workspace import WorkspaceError
     try:
-        notify.rules_from(raw, src=src)
+        notify.rules_from(raw, src=src, known=notify.kinds(allow_entries, use_env=False))
     except WorkspaceError as e:
         raise ValueError(str(e)) from None
     return tuple(dict(n) for n in (raw or ()))
@@ -305,7 +468,11 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
     proxy = data.get("trusted_proxy") or None
     if not public_url and single_user and is_loopback(host) and not proxy and not proxies:
         public_url = f"http://127.0.0.1:{port}"
-    notify = _notify(data.get("notify"), str(path or "the server config"))
+    from dockitchen.plugins import allow
+    plugins = allow.from_config(data.get("plugins")) if "plugins" in data else None
+    laptop = _bool(data.get("laptop", False))
+    allow_entries = plugins if plugins is not None else (None if laptop else ())     # plugins_allow, before the cfg
+    notify = _notify(data.get("notify"), str(path or "the server config"), allow_entries)
     return ServerConfig(
         instance=instance, state_dir=state_dir, workspace=workspace, host=host, port=port,
         single_user=single_user, public_url=public_url, database_url=data.get("database_url") or None,
@@ -315,9 +482,11 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
         models=_models(data.get("models")), signin=_signin(data.get("signin")),
         ci=_ci(data.get("ci")), publish=_publish(data.get("publish")),
         notify=notify, registration_per_hour=reg, code_approval=_code_approval(data.get("code_approval")),
-        laptop=_bool(data.get("laptop", False)),
+        laptop=laptop,
         config_path=Path(path).expanduser().resolve() if path else None,
         welcome=_bool(data.get("welcome", True)),
+        plugins=plugins,
+        pack_urls=_packs(data.get("packs")), pack_public_index=_public_index(data.get("packs")),
     )
 
 
@@ -412,11 +581,26 @@ def validate_publish(cfg: ServerConfig) -> None:
 def publish_env(cfg: ServerConfig) -> dict[str, str]:
     """The variables the server sets for itself and its workers from `publish:` (sitepush.py, workspace.settings)."""
     from dockitchen import live_gate, sitepush
+    from dockitchen.publishers import net
     pub = cfg.publish
     out = {sitepush.ENV_PUSH: pub.push, live_gate.ENV_LIVE: "1" if pub.agents_live else "0"}
+    if pub.secrets:         # publishers/net.py
+        out[net.ENV_SECRET_HOSTS] = json.dumps(dict(pub.secrets), sort_keys=True)
+    if pub.allow_private_hosts:
+        out[net.ENV_ALLOW_PRIVATE] = json.dumps(list(pub.allow_private_hosts))
     if pub.site_repo is not None:
         out[sitepush.ENV_REPO] = str(pub.site_repo.expanduser())
     return out
+
+
+def apply_publish_env(cfg: ServerConfig, environ=os.environ) -> None:
+    """Set `publish_env(cfg)` in the server's own environment (its workers inherit it), after clearing the outbound
+    rules' variables: a $DOCKITCHEN_PUBLISH_ALLOW_PRIVATE or $DOCKITCHEN_PUBLISH_SECRET_HOSTS left in the environment
+    that started the server never widens what its config's publish: section allows."""
+    from dockitchen.publishers import net
+    for k in (net.ENV_ALLOW_PRIVATE, net.ENV_SECRET_HOSTS):
+        environ.pop(k, None)
+    environ.update(publish_env(cfg))
 
 
 def validate_signin(cfg: ServerConfig, environ: Mapping[str, str] = os.environ) -> None:

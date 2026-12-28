@@ -1,0 +1,32 @@
+from dockitchen.testing import contract
+
+from {{package}} import step
+from {{package}}.plugin import NAME, STEP
+
+
+class Context:
+    """Enough of step_api.StepContext for a unit test."""
+    params: dict = {}
+    target = None
+    note = ""
+
+    def __init__(self):
+        self.logs = []
+
+    def log(self, message):
+        self.logs.append(message)
+
+
+def test_contract():
+    assert contract.check_step(NAME) == []
+
+
+def test_logs_the_word_count_and_keeps_the_text():
+    ctx = Context()
+    text = "# A title\n\nThree more words.\n"
+    assert step.step(text, ctx) == text
+    assert ctx.logs == ["6 words"]
+
+
+def test_manifest():
+    assert STEP["kind"] == "step" and STEP["name"] == NAME

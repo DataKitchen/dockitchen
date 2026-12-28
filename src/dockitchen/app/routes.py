@@ -29,13 +29,17 @@ from dockitchen import mcp_tools
 STATIC = Path(__file__).resolve().parent / "static"
 MARKER = "<!--DK:PAGES-->"
 
-PARAMS = {"doc": mcp_tools.DOC, "step": mcp_tools.STEP, "template": mcp_tools.DOC, "job": mcp_tools.JOB,
+# `template` names any template a document can start from (a pack's too: `seo:seo-post`); `new_template` names one the
+# workspace is about to write (never a pack's)
+PARAMS = {"doc": mcp_tools.DOC, "step": mcp_tools.STEP, "template": mcp_tools.TEMPLATE, "new_template": mcp_tools.DOC,
+          "job": mcp_tools.JOB,
           "comment": mcp_tools.COMMENT, "version": mcp_tools.VERSION, "target": mcp_tools.DOC, "voice": mcp_tools.VOICE,
           "token_id": r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
           "account": r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
           "path": r"^(?!/)(?!.*\.\.)[A-Za-z0-9._/-]{1,300}$"}
 
-PAGES = ("/", "/documents", "/templates", "/templates/{template}", "/settings", "/settings/tokens", "/instructions",
+PAGES = ("/", "/documents", "/templates", "/templates/{template}", "/settings", "/settings/tokens", "/settings/packs",
+         "/settings/packs/browse", "/instructions",
          "/admin", "/new", "/setup", "/docs/{doc}", "/docs/{doc}/notes",
          "/docs/{doc}/steps/{step}")
 LAPTOP_PAGES = ("/setup",)      # served only by a laptop-mode server (the key screen, 0.5.3); absent on every other one

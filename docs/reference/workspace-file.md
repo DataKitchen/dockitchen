@@ -279,9 +279,14 @@ root, or the org pack's root). Default: `{}`.
 ### `plugins`
 
 A map from a plugin name to its `plugin.yaml` manifest, relative to the file that names it (the workspace root, or the
-org pack's root). The manifest declares `api_version` (the integer `1`) and `kind`. A workspace entry beats a pack
-entry of the same name, which beats an installed entry point, which beats the bundled plugin. `dockitchen plugins`
-shows which one won. Default: `{}`.
+org pack's root). Only `kind` is required by the manifest's schema, and a manifest may be a `step` or a
+`destination` (the other kinds come only as installed packages). It must also declare the plugin API it supports:
+`api`, a range such as `">=1,<2"`, or the older `api_version`, the exact integer `1`. With both, each must hold. A
+manifest with neither, or whose range leaves out the plugin API this DocKitchen runs, is refused, and `dockitchen
+plugins` names it with the reason. See [the plugin API](plugin-api.md) for the other keys. A built-in plugin of the same kind
+and name always wins: the entry is refused, and `dockitchen plugins` says so. Otherwise a workspace entry beats a pack
+entry of the same name, which beats an installed entry point. `dockitchen plugins` shows which one won. On a server
+this code runs once a person approves it, or without approval under `code_approval: off`. Default: `{}`.
 
 ## Org pack
 
@@ -358,8 +363,15 @@ only, and publishing live, or taking a live post down, needs a person. A server'
 
 A list of notification rules, each `{on: [...], kind: slack|webhook, secret: <name>}`. `on` names the events:
 `request` (a comment with assignees), `mention` (a comment naming someone with `@name`), `publish` and
-`publish_failed`. `kind: slack` posts `{"text": ...}` to a Slack incoming webhook; `kind: webhook` posts the JSON
-payload. The URL comes only from the key `secret` names (an environment variable or keychain entry); a `url`,
-`webhook` or `webhook_url` key, or a URL as the secret's name, is refused. Messages name a rule by its secret and
-never show the URL. The webhook payload is `{event, doc, step, by, text}` plus `comment` or `publish`; `publish.target` is the publisher's name for a publish step run by hand and the destination's name for a queued publish. A failed send is a warning; `DOCKITCHEN_NOTIFY=off` turns sending off. `workspace --json` does not
-list the rules. See [Tell a channel about requests and publishes](../how-to/workspaces.md#tell-a-channel-about-requests-and-publishes).
+`publish_failed`, and (0.7) `review_requested`, `review_accepted` and `review_changes` for a human review; a rule that
+hears `request` hears those three too. A review's Slack message tags the person by the Slack member ID on their server
+account (`<@U...>`), else names them. `kind: slack` posts `{"text": ...}` to a Slack incoming webhook; `kind: webhook` posts the JSON
+payload. `kind` names a notifier plugin: `slack` and `webhook` are built in, and an installed package can add one (see
+[the plugin API](plugin-api.md#notifier)). Any well-formed name loads; a rule whose notifier is unknown or blocked
+sends nothing, and `dockitchen doctor` and `dockitchen plugins` name it. The URL comes only from the key `secret` names (an environment variable or
+keychain entry); a `url`, `webhook` or `webhook_url` key, or a URL as the secret's name, is refused. Messages name a
+rule by its secret and never show the URL. The webhook payload is `{event, doc, step, by, text}` plus `comment` or
+`publish`; `publish.target` is the publisher's name for a publish step run by hand and the destination's name for a
+queued publish. A failed send is a warning; `DOCKITCHEN_NOTIFY=off` turns sending off. `workspace --json` does not
+list the rules.
+See [Tell a channel about requests and publishes](../how-to/workspaces.md#tell-a-channel-about-requests-and-publishes).

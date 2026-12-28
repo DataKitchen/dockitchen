@@ -1,0 +1,30 @@
+# Tags by name: one found (its name HTML-escaped, as WordPress gives it), one made; a category found.
+- request:
+    method: GET
+    url: https://blog.example.com/wp-json/wp/v2/tags?search=Data%20%26%20AI&per_page=100
+  response:
+    json: [{id: 3, name: "Data &amp; AI", slug: data-ai}]
+- request:
+    method: GET
+    url: https://blog.example.com/wp-json/wp/v2/tags?search=news&per_page=100
+  response:
+    json: []
+- request:
+    method: POST
+    url: https://blog.example.com/wp-json/wp/v2/tags
+    json: {name: news}
+  response:
+    status: 201
+    json: {id: 9, name: news, slug: news}
+- request:
+    method: GET
+    url: https://blog.example.com/wp-json/wp/v2/categories?search=Engineering&per_page=100
+  response:
+    json: [{id: 5, name: Engineering, slug: engineering}]
+- request:
+    method: POST
+    url: https://blog.example.com/wp-json/wp/v2/posts
+    body_contains: '"tags": [3, 9], "categories": [5]'
+  response:
+    status: 201
+    json: {id: 41, status: draft, slug: hello-wordpress, link: "https://blog.example.com/?p=41"}

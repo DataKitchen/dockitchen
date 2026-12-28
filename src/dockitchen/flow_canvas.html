@@ -1103,12 +1103,13 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
         world.append(c); xs.push(n.x, n.x + n.w); ys.push(n.y, n.y + n.h); continue;
       }
       byId[n.id] = n;
-      const c = el('div', `card k-${n.kind}` + (n.pending ? ' pending' : '') + (n.latest ? ' latest' : '')); c.tabIndex = 0; c.dataset.id = n.id;
+      const c = el('div', `card k-${n.kind}` + (n.pending || n.waiting ? ' pending' : '') + (n.latest ? ' latest' : '')); c.tabIndex = 0; c.dataset.id = n.id;
       c.setAttribute('role', 'button'); c.setAttribute('aria-label', [n.step_label, KIND[n.kind] || n.kind, n.title, n.summary].filter(Boolean).join(', ') + '. Open to read.');
       Object.assign(c.style, { left: n.x + 'px', top: n.y + 'px', width: n.w + 'px', height: n.h + 'px' });
       const hd = el('div', 'hd'); const h3 = el('h3', null, n.title); h3.append(el('span', 'cc')); h3.lastChild.hidden = true;
-      const kind = el('div', 'kindrow'); kind.append(el('span', 'kind', KIND[n.kind] || n.kind));
-      const pill = n.pending ? ['pend', 'not run yet'] : n.stale ? ['old', 'earlier brief']
+      const kind = el('div', 'kindrow'); kind.append(el('span', 'kind', n.kind_label || KIND[n.kind] || n.kind));
+      // a human review (0.7): dashed while it waits for a person or is needed, solid once answered
+      const pill = n.waiting ? ['pend', n.waiting] : n.pending ? ['pend', 'not run yet'] : n.stale ? ['old', 'earlier brief']
         : n.kind === 'doc' ? (n.latest ? ['latest', 'Latest draft'] : ['old', 'earlier version'])
         : n.run ? ['now', n.runs > 1 ? 'attempt ' + parseInt(String(n.run), 10) + ' of ' + n.runs : 'ran'] : null;
       if (pill) kind.append(el('span', 'pill ' + pill[0], pill[1]));

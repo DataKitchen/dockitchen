@@ -1,0 +1,96 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "pack share",
+ "description": "`dockitchen pack share <name> --json`: push a pack the workspace made to a git repo the person owns and tag it; with --list, its entry for the public index (exit 1 when pack check or leaks --path stops it; nothing is pushed then).",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0,
+    1
+   ],
+   "description": "0 shared, 1 a problem stopped it before anything was pushed"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "name": {
+   "type": "string"
+  },
+  "repo": {
+   "type": "string",
+   "description": "the git URL it was pushed to"
+  },
+  "branch": {
+   "type": "string"
+  },
+  "tag": {
+   "type": "string",
+   "description": "the release tag pushed"
+  },
+  "commit": {
+   "type": "string",
+   "description": "the commit the tag names"
+  },
+  "changed": {
+   "type": "boolean",
+   "description": "false when the repo already held these files and only the tag is new"
+  },
+  "record_commit": {
+   "type": "string",
+   "description": "the workspace commit of packs/<name>/.share.yaml"
+  },
+  "entry": {
+   "type": "string",
+   "description": "with --list: the index entry's YAML"
+  },
+  "entry_path": {
+   "type": "string",
+   "description": "with --list: where the entry was kept"
+  },
+  "pr": {
+   "type": "string",
+   "description": "the index pull request's URL, when one was opened"
+  },
+  "notes": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "problems": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "pack check and leak problems that stopped it"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "name",
+  "repo",
+  "branch",
+  "tag",
+  "commit",
+  "changed",
+  "record_commit",
+  "entry",
+  "entry_path",
+  "pr",
+  "notes",
+  "problems"
+ ]
+}

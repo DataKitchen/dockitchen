@@ -134,19 +134,74 @@ def check_schema(value, sch: dict, path: str = "", root: Optional[dict] = None) 
 # -- loading and merging ------------------------------------------------------------------------------------------------
 
 def list_templates() -> list[str]:
+    """The workspace's templates, then each installed pack's as `<pack>:<name>` (none without packs)."""
     root = templates_root()
-    if not root.is_dir():
+    own = sorted(p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith(("_", "."))
+                 and (p / "template.yaml").is_file()) if root.is_dir() else []
+    return own + pack_templates()
+
+
+def _pack_roots() -> list[tuple[str, Path]]:
+    """(pack, its folder) for each installed pack that can be read; [] without packs or outside a workspace."""
+    from dockitchen import packs
+    try:
+        names = list(packs.installed())
+    except packs.PackError:
         return []
-    return sorted(p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith(("_", "."))
-                  and (p / "template.yaml").is_file())
+    out = []
+    for name in names:
+        r = packs.root(name)
+        if r is not None:
+            out.append((name, r))
+    return out
+
+
+def pack_templates() -> list[str]:
+    """`<pack>:<name>` for every template of the installed packs (templates/<name>/template.yaml, not _shared)."""
+    out = []
+    for pack, r in _pack_roots():
+        d = r / "templates"
+        out += [f"{pack}:{p.name}" for p in sorted(d.iterdir()) if p.is_dir() and not p.name.startswith(("_", "."))
+                and (p / "template.yaml").is_file()] if d.is_dir() else []
+    return out
+
+
+def pack_reviewers() -> dict[str, Path]:
+    """{`<pack>:<name>`: its file} for every reviewer of the installed packs."""
+    out = {}
+    for pack, r in _pack_roots():
+        d = r / "personas" / "reviewers"
+        out.update({f"{pack}:{f.stem}": f for f in sorted(d.glob("*.md")) if f.is_file()} if d.is_dir() else {})
+    return out
+
+
+def pack_voices() -> dict[str, Path]:
+    """{`<pack>:writers/<name>`: its SKILL.md} for every writer voice of the installed packs."""
+    out = {}
+    for pack, r in _pack_roots():
+        d = r / "personas" / "writers"
+        out.update({f"{pack}:writers/{f.parent.name}": f for f in sorted(d.glob("*/SKILL.md")) if f.is_file()}
+                   if d.is_dir() else {})
+    return out
+
+
+def _pack_split(name: str) -> tuple[Optional[str], str]:
+    from dockitchen.packs.names import split
+    return split(name or "")
 
 
 def raw_template(name: str, *, parent: bool = False) -> dict:
     """The template.yaml as written. `parent=True` (a base template named by `extends`) searches every layer, the
-    workspace first, so the org pack may supply it; otherwise whole templates are the workspace's only."""
-    if not _NAME.match(name or ""):
+    workspace first, so the org pack may supply it; otherwise whole templates are the workspace's only. A pack's
+    template (`seo:seo-post`) comes from the installed pack (or the document's snapshot) and must pass the pack
+    allowlist each time it loads."""
+    pack, bare = _pack_split(name)
+    if not _NAME.match(bare):
         raise TemplateError(f"bad template name {name!r} (lowercase letters, digits and dashes)")
-    f = find("templates", f"{name}/template.yaml") if parent else templates_root() / name / "template.yaml"
+    if pack:
+        f = find("templates", f"{name}/template.yaml")
+    else:
+        f = find("templates", f"{name}/template.yaml") if parent else templates_root() / name / "template.yaml"
     if not f.is_file():
         raise TemplateError(f"no template {name!r} (looked for {f})")
     try:
@@ -158,9 +213,36 @@ def raw_template(name: str, *, parent: bool = False) -> dict:
     errs = check_schema(data, schema())
     if errs:
         raise TemplateError(f"{name}: " + "; ".join(errs))
-    if data.get("name") != name:
-        raise TemplateError(f"{f}: name is {data.get('name')!r}, the folder is {name!r}")
+    if data.get("name") != bare:
+        raise TemplateError(f"{f}: name is {data.get('name')!r}, the folder is {bare!r}")
+    if pack:
+        from dockitchen.packs.check import TEMPLATE_KEYS, allowlist_problems
+        refused = [f"{k}: not allowed in a pack template" for k in data if k not in TEMPLATE_KEYS]
+        refused += allowlist_problems(data, pack)
+        refused += _web_reviewer_problems(data)
+        if refused:
+            raise TemplateError(f"{name}: refused: " + "; ".join(refused))
     return data
+
+
+def _web_reviewer_problems(t: dict) -> list[str]:
+    """A pack template may name the workspace's or built-in reviewers by their bare names, but never one that reads
+    the web (`web: true`): someone else's template would turn on the workspace's web access."""
+    from dockitchen.packs.check import _refs
+    from dockitchen.packs.names import split
+    from dockitchen.engine.personas import load_persona, qualify
+    out = []
+    for where, ref, group in _refs(t):
+        if group != "reviewers" or split(ref)[0] is not None:
+            continue
+        try:
+            web = load_persona(qualify(ref, "reviewers")).web
+        except FileNotFoundError:
+            continue                    # a missing reviewer is reported where the template is checked
+        if web:
+            out.append(f"{where}: {ref!r} reads the web (web: true); a pack template can't enlist a workspace "
+                       "reviewer that reads the web")
+    return out
 
 
 def _get(d: dict, dotted: str):
@@ -179,10 +261,14 @@ def _set(d: dict, dotted: str, v) -> None:
 
 
 def _rebase_path(owner: str, p: str) -> str:
-    """A file reference relative to writing/templates/: `_shared/x.md` stays, `x.md` becomes `<owner>/x.md`."""
+    """A file reference relative to writing/templates/: `_shared/x.md` stays, `x.md` becomes `<owner>/x.md`. A pack
+    template's (`seo:seo-post`) stay in its pack: `seo:_shared/x.md`, `seo:seo-post/x.md`."""
     p = str(p).strip()
-    rel = p if p.startswith("_shared/") else f"{owner}/{p}"
-    parts = Path(rel).parts
+    pack, _ = _pack_split(owner)
+    if pack and _pack_split(p)[0]:
+        raise TemplateError(f"{owner}: file {p!r} must be a path inside the pack")
+    rel = (f"{pack}:{p}" if pack else p) if p.startswith("_shared/") else f"{owner}/{p}"
+    parts = Path(_pack_split(rel)[1]).parts
     if ".." in parts or Path(rel).is_absolute():
         raise TemplateError(f"{owner}: file {p!r} must stay inside writing/templates/")
     return rel
@@ -301,10 +387,14 @@ def sources(name: str) -> dict:
 
 def resolve(name: str, *, parent: bool = False) -> dict:
     """The template after `extends` and merging, file paths relative to writing/templates/. `parent=True` is for a
-    template that is itself the base of another (it may live in the org pack)."""
+    template that is itself the base of another (it may live in the org pack). A pack's template keeps its qualified
+    name (`seo:seo-post`) in `name`, so a document made from it records that (source.yaml, recipe/lock.yaml)."""
     raw = raw_template(name, parent=parent)
     t = rebase(raw, name)
     parent = raw.get("extends")
+    pack = _pack_split(name)[0]
+    if parent and pack:                  # a pack template extends a template of the same pack only
+        parent = f"{pack}:{parent}"
     if parent:
         praw = raw_template(parent, parent=True)
         if praw.get("extends"):
@@ -313,6 +403,8 @@ def resolve(name: str, *, parent: bool = False) -> dict:
         t = merge(rebase(praw, parent), t)
         t["name"], t["version"], t["label"] = raw["name"], raw["version"], raw["label"]
         t["extends"] = parent
+    if pack:                             # what a document records: `seo:seo-post`, never a workspace template's name
+        t["name"] = f"{pack}:{raw['name']}"
     t["destinations"] = [d if isinstance(d, dict) else {"name": d} for d in t.get("destinations") or []]
     return t
 
@@ -564,7 +656,7 @@ def validate(t: dict) -> list[str]:
     if sum(1 for st in t.get("steps") or [] if st.get("action") == "branch") > 1:
         errs.append("one branch step per template (the steps after it already run once per version)")
     for r in (t.get("review") or {}).get("panel") or []:
-        if not find("personas", f"reviewers/{r}.md").is_file():
+        if _reviewer_missing(r):
             errs.append(f"reviewer {r!r} not found under writing/personas/reviewers/")
     meta = (t.get("review") or {}).get("meta") or {}
     if meta.get("persona") and not find("personas", f"{meta['persona']}.md").is_file():
@@ -602,7 +694,8 @@ def validate(t: dict) -> list[str]:
 
 
 def _reviewer_missing(r: str) -> bool:
-    return not find("personas", f"{r if '/' in r else 'reviewers/' + r}.md").is_file()
+    from dockitchen.engine.personas import qualify
+    return not find("personas", f"{qualify(r, 'reviewers')}.md").is_file()
 
 
 def _loop_branch_problems(st: dict) -> list[str]:
@@ -906,16 +999,18 @@ def snapshot_at(doc: str, folder: Path):
 
 def write_snapshot(doc: str, t: dict, *, legacy: bool, adopted_after: str, mode: str) -> Path:
     """Write recipe/template/: template.yaml (resolved), files/<path> for every part, destinations.yaml (resolved
-    settings) and source.yaml (template, version, commit, a hash per part, legacy, adopted_after)."""
+    settings) and source.yaml (template, version, commit, a hash per part, legacy, adopted_after; for a pack's
+    template, `pack`: the packs.lock entry it was taken at)."""
     d = snapshot_dir(doc)
     if d.exists():
         import shutil
         shutil.rmtree(d)
     (d / "files").mkdir(parents=True)
     hashes = {}
+    from dockitchen.packs.names import to_path
     for rel in files_of(t):
         text = read_part(rel)
-        f = d / "files" / rel
+        f = d / "files" / to_path(rel)          # a pack's part (seo:x.md) is stored as @seo/x.md
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(text)
         hashes[rel] = sha(text)
@@ -931,8 +1026,20 @@ def write_snapshot(doc: str, t: dict, *, legacy: bool, adopted_after: str, mode:
            "hash_schema": HASH_SCHEMA, "legacy": legacy, "adopted_after": adopted_after, "mode": mode,
            "adopted_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
            "parts": hashes, "template_hash": sha(yaml.safe_dump(t, sort_keys=True))}
+    if (pack := _pack_split(t["name"])[0]) and (at := _pack_entry(pack)):
+        src["pack"] = at                # the packs.lock entry the template was taken at (recipe/lock.yaml packs:)
     (d / "source.yaml").write_text(yaml.safe_dump(src, sort_keys=False))
     return d
+
+
+def _pack_entry(pack: str) -> Optional[dict]:
+    """{source, tag, commit} of an installed pack (packs.lock), else None."""
+    from dockitchen import packs
+    try:
+        e = packs.installed().get(pack)
+    except packs.PackError:
+        return None
+    return {"source": e.source, "tag": e.tag, "commit": e.commit} if e is not None else None
 
 
 @dataclass
@@ -1003,7 +1110,8 @@ def read_snapshot(doc: str) -> Optional[Snapshot]:
     d = snapshot_dir(doc)
     if not (d / "source.yaml").is_file():
         return None
-    files = {p.relative_to(d / "files").as_posix(): p.read_text()
+    from dockitchen.packs.names import from_path
+    files = {from_path(p.relative_to(d / "files").as_posix()): p.read_text()
              for p in sorted((d / "files").rglob("*"))
              if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"} if (d / "files").is_dir() else {}
     return Snapshot(template=memo.safe_load((d / "template.yaml").read_text()) or {},
@@ -1074,21 +1182,22 @@ def snapshot_viewer_data(snap: Snapshot) -> dict:
 
 
 def reviewer_choices() -> list[str]:
-    return [p.stem for p in listing("personas", "reviewers/*.md")]
+    """The workspace's and built-in reviewers, then the installed packs' as `<pack>:<name>`."""
+    return [p.stem for p in listing("personas", "reviewers/*.md")] + list(pack_reviewers())
 
 
 def reviewer_info() -> dict[str, str]:
     """{reviewer: one line saying who it is}, from the persona file's first heading ("# Reviewer: a skeptical
-    insider") or its first sentence."""
+    insider") or its first sentence. A pack's reviewer is keyed `<pack>:<name>`."""
     out = {}
-    for p in listing("personas", "reviewers/*.md"):
+    for key, p in [(p.stem, p) for p in listing("personas", "reviewers/*.md")] + list(pack_reviewers().items()):
         lines = [ln.strip() for ln in p.read_text().splitlines() if ln.strip() and not ln.lower().startswith(("sees-images", "web:"))]
         head = next((ln.lstrip("# ").strip() for ln in lines if ln.startswith("#")), "")
         head = head.split(":", 1)[1].strip() if ":" in head else head
         body = next((ln for ln in lines if not ln.startswith("#")), "")
         first = body.split(". ")[0].rstrip(".") + "." if body else ""
         line = head[:1].upper() + head[1:] + (": " if head and first else "") + first
-        out[p.stem] = line if len(line) <= 130 else head[:1].upper() + head[1:]
+        out[key] = line if len(line) <= 130 else head[:1].upper() + head[1:]
     return out
 
 
@@ -1108,7 +1217,8 @@ def reviewer_texts() -> dict[str, dict]:
 
 def voice_choices() -> dict[str, dict]:
     """{"writers/<name>": {label, description, words, sha, text, users}}: every writer persona (a skill folder under
-    personas/writers/ or skills/), for the voice dropdown and the voice editor. `text` is SKILL.md, the part a page may
+    personas/writers/ or skills/), for the voice dropdown and the voice editor, then each installed pack's voice as
+    `<pack>:writers/<name>` (with `pack` and `read_only: true`: a page never edits it). `text` is SKILL.md, the part a page may
     edit; references/ and check.py are copied by a save as new, never edited from a page."""
     users: dict[str, list[str]] = {}
     for t in list_templates():
@@ -1119,7 +1229,8 @@ def voice_choices() -> dict[str, dict]:
         except TemplateError:
             continue
     out = {}
-    for ref, f in writer_skills().items():
+    packs = pack_voices()
+    for ref, f in [*writer_skills().items(), *packs.items()]:
         text = f.read_text()
         m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
         meta = (memo.safe_load(m.group(1)) or {}) if m else {}
@@ -1128,7 +1239,8 @@ def voice_choices() -> dict[str, dict]:
         out[ref] = {"label": head.group(1).strip() if head else f.parent.name.replace("-", " ").capitalize(),
                     "description": (desc.split(". ")[0].rstrip(".") + ".") if desc else "",
                     "words": len(text.split()), "sha": sha(text), "text": text,
-                    "has_check": (f.parent / "check.py").is_file(), "users": users.get(ref, [])}
+                    "has_check": (f.parent / "check.py").is_file(), "users": users.get(ref, []),
+                    **({"pack": ref.split(":", 1)[0], "read_only": True} if ref in packs else {})}
     return out
 
 

@@ -69,7 +69,7 @@ class Target:
 
 
 _AI = re.compile(r"ai_score\s*<\s*(\d+(?:\.\d+)?|\.\d+)")
-_SCORE = re.compile(r"score\s*>=\s*(\d+(?:\.\d+)?)(?::([a-z0-9-]+))?")
+_SCORE = re.compile(r"score\s*>=\s*(\d+(?:\.\d+)?)(?::((?:[a-z][a-z0-9-]{0,38}[a-z0-9]:)?[a-z0-9-]+))?")   # a pack's rubric: seo:clarity
 
 
 def parse_until(text: str) -> Target:
@@ -118,14 +118,14 @@ class LoopOutcome:
     reused: int = 0           # of `calls`, those made before a resume (their steps were reused, not run again)
 
 
-def _model_reviewers(panel: list[str]) -> int:
+def _model_reviewers(panel: list[str], doc: Optional[str] = None) -> int:
     from dockitchen.engine.personas import engine_of
-    return sum(1 for r in panel if not engine_of(r))
+    return sum(1 for r in panel if not engine_of(r, doc))
 
 
-def _round_cost(plan: LoopPlan) -> int:
+def _round_cost(plan: LoopPlan, doc: Optional[str] = None) -> int:
     """Model calls of one round: the panel's model reviewers, the meta-reviewer, the apply, and a rubric score."""
-    return _model_reviewers(plan.panel) + 2 + (1 if plan.target.kind == "score" else 0)
+    return _model_reviewers(plan.panel, doc) + 2 + (1 if plan.target.kind == "score" else 0)
 
 
 def loop_ceiling(model_reviewers: int, max_rounds: int, kind: str) -> int:
@@ -164,12 +164,12 @@ def plan_loop(doc: str, start: str, until: str, max_rounds: int = 3,
             revs.append("sapling")
     if not revs:
         raise ValueError("no reviewers: name some, or add personas/reviewers/*.md")
-    if target.kind != "ai_score" and not _model_reviewers(revs):
+    if target.kind != "ai_score" and not _model_reviewers(revs, doc):
         raise ValueError(f"the {target.kind} target needs at least one model reviewer on the panel "
                          f"({', '.join(revs)} makes no model call)")
     plan = LoopPlan(start=start, target=target, max_rounds=max_rounds, panel=revs, ceiling=0, sapling_calls=0,
                     until=until.strip())
-    plan.ceiling = loop_ceiling(_model_reviewers(revs), max_rounds, target.kind)
+    plan.ceiling = loop_ceiling(_model_reviewers(revs, doc), max_rounds, target.kind)
     plan.attribution_calls = attribution_calls(max_rounds)
     if target.kind == "ai_score":
         plan.sapling_calls = max_rounds + 1        # the start, then each new version (reviews reuse the answer)
@@ -363,7 +363,7 @@ def _rounds(lp: _Run) -> str:
         rec: dict = {"round": n, "review": None, "apply": None, "value": None, "words_changed": None}
         if t.kind != "no_high_points":
             rec["measure"] = None
-        lp.need(_round_cost(plan))
+        lp.need(_round_cost(plan, doc))
         lp.recs.append(rec)
         review, res = lp.review(lp.cur, plan.panel, REVIEW_BODY, n)
         rec["review"] = review.id
@@ -421,7 +421,7 @@ def _rounds(lp: _Run) -> str:
 
 def _closing_check(lp: _Run) -> None:
     """no_high_points after the last round: one more panel review reads the last version (no meta, no apply)."""
-    lp.need(_model_reviewers(lp.plan.panel))
+    lp.need(_model_reviewers(lp.plan.panel, lp.doc))
     st, _ = lp.review(lp.cur, lp.plan.panel, CHECK_BODY, lp.plan.max_rounds)
     h = rounds.high_points(lp.doc, st.id)
     lp.check = {"review": st.id, "value": h}

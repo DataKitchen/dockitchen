@@ -28,12 +28,12 @@ from dockitchen.engine.config import doc_paths, docs_root
 from dockitchen.engine.document import Document, Element, image_requests_to_placeholders
 from dockitchen.engine.guard import run_guard
 from dockitchen.engine.locks import load_locks
-from dockitchen.engine.personas import Persona, load_persona, run_check
+from dockitchen.engine.personas import Persona, load_persona, qualify, run_check
 from dockitchen.engine.prompts import (TEMPLATE_ACTIONS, TEMPLATE_DIR, OutputError, build_prompt,
                             build_score_prompt,
                             build_judge_prompt,
                             parse_output, validate_output, WEB_RULE)
-from dockitchen.engine.reviews import WEB_LIST, web_reviewers
+from dockitchen.engine.reviews import PACK_LIST, WEB_LIST, untrusted_reviewers
 from dockitchen.engine.pyexec import Ctx, load_py_step, resolve_run_path
 from dockitchen.engine.steps import Step, list_steps
 from dockitchen.engine.store import commit_run, input_hashes, latest_document, latest_run, new_run, sha
@@ -127,7 +127,7 @@ def default_writer() -> str:
 
 def _persona_refs(step: Step) -> list[str]:
     if step.action == "review":
-        return [r if "/" in r else f"reviewers/{r}" for r in step.reviewers]
+        return [qualify(r, "reviewers") for r in step.reviewers]
     if _is_image_making(step):
         return [step.persona] if step.persona and step.persona.startswith("illustrators/") else []
     if step.action == "score":
@@ -140,8 +140,7 @@ def _persona_refs(step: Step) -> list[str]:
 
 
 def _rubric_ref(step: Step) -> str:
-    name = str(step.extra.get("rubric") or "")
-    return name if name.startswith("rubrics/") else f"rubrics/{name}"
+    return qualify(str(step.extra.get("rubric") or ""), "rubrics")
 
 
 def _template_hash(step: Step) -> str:
@@ -188,7 +187,14 @@ def _model(doc: str, step: Step, persona: Optional[Persona] = None) -> str:
 
 
 def step_inputs(doc: str, step_id: str) -> dict[str, str]:
-    """The input-hash dict run_step would record for this step now."""
+    """The input-hash dict run_step would record for this step now (pack personas read from the document's
+    snapshot first: packs.reading)."""
+    from dockitchen import packs
+    with packs.reading(doc):
+        return _step_inputs(doc, step_id)
+
+
+def _step_inputs(doc: str, step_id: str) -> dict[str, str]:
     step = _load(doc, step_id)
     parent = latest_document(doc, step.after)
     hashes = {}
@@ -486,7 +492,7 @@ def _text_action(r: _Run, backend) -> Document:
         reviews = _review_texts(r.doc, st.from_review)
         if reviews is None:
             raise RuntimeError(f"review {st.from_review} has not run")
-        web = web_reviewers(latest_run(r.doc, st.from_review))
+        web = untrusted_reviewers(latest_run(r.doc, st.from_review))     # the web's and packs' (0.7)
     if st.action == "draft" and st.scope == "section" and st.target in r.parent.ids():
         raise _Stopped("output-error", f"section {st.target} already exists in the parent; "
                                        "use revise or rewrite")
@@ -543,7 +549,10 @@ def _review(r: _Run, backend) -> Document:
     personas = _personas(r)
     n_model, k = sum(1 for p in personas if not p.engine), 0
     for persona in personas:
-        name = persona.ref.split("/", 1)[1]
+        name = persona.name
+        if persona.pack:          # its points are data from someone else's pack, never instructions (MCP: untrusted)
+            with (r.run_dir / "reviews" / PACK_LIST).open("a") as f:
+                f.write(f"{name}\tpack:{persona.pack}\n")
         if persona.engine:
             prompts.append(f"# Reviewer: {name}\n\n(no model call: engine {persona.engine})\n")
             r.prompt = "\n".join(prompts)
@@ -743,7 +752,7 @@ def _score(r: _Run, backend) -> Document:
                            f"criterion {name} needs an integer score from 1 to 5, got {s!r}")
         criteria[name] = {"score": s, "why": why}
     result = {"criteria": criteria, "total": sum(v["score"] for v in criteria.values()),
-              "rubric": rubric.ref.split("/", 1)[1]}
+              "rubric": rubric.name}
     (r.run_dir / "scores.yaml").write_text(yaml.safe_dump(result, sort_keys=False))
     r.lines.append(f"scored {result['rubric']}: total {result['total']}")
     return copy.deepcopy(r.parent)
@@ -863,6 +872,8 @@ def read_verdict(doc: str, step_id: str) -> Optional[dict]:
 
 def _edit(r: _Run) -> Document:
     st = r.step
+    if st.scope == "paragraphs":
+        return _edit_many(r)
     _check_target(r)
     if st.scope in ("section", "subsection"):
         current = Document(elements=[r.parent.get(i) for i in r.parent.scope_ids(st.scope, st.target)]).render()
@@ -883,6 +894,45 @@ def _edit(r: _Run) -> Document:
                        f"--- edit ---\n{body}\n")
     r.lines.append(f"edit applied on base {st.base}")
     d = copy.deepcopy(r.parent)
+    _replace_scope(d, st, _edited(r, st, target_el, body))
+    _finish_ids(r, d)
+    return d
+
+
+def _edit_many(r: _Run) -> Document:
+    """A batch edit (0.7, engine/edits.py): every entry checked against the parent first (a target that is gone or
+    changed since stops the step, naming each one, and nothing applies), then each applied as its own single edit."""
+    from dockitchen.engine import edits
+    st = r.step
+    try:
+        items = edits.entries(st.body)
+    except ValueError as e:
+        raise _Stopped("output-error", f"batch edit: {e}")
+    r.prompt = "(edit step: no model call)\n"
+    r.output = st.body
+    gone = [e["target"] for e in items if not _target_exists(r.parent, e["target"])]
+    if gone:
+        raise _Stopped("missing-target", f"target {', '.join(gone)} is not in the document of parent step {st.after}")
+    changed = [e for e in items if edit_base(r.parent, e.get("scope") or edits.scope_of(e["target"]), e["target"])
+               != e.get("base")]
+    if changed:
+        raise _Stopped("edit-conflict", "the targets " + ", ".join(e["target"] for e in changed)
+                       + " changed since the edit was made.\n\n" + "\n\n".join(
+                           f"--- incoming {e['target']} (from {st.after}) ---\n{_target_text(r.parent.get(e['target']))}"
+                           f"\n\n--- edit ---\n{e['text'].strip()}" for e in changed) + "\n")
+    d = copy.deepcopy(r.parent)
+    for e in items:
+        one = copy.copy(st)
+        one.scope, one.target, one.base, one.body, one.extra = (e.get("scope") or edits.scope_of(e["target"]),
+                                                                e["target"], e.get("base"), e["text"], {})
+        _replace_scope(d, one, _edited(r, one, r.parent.get(e["target"]), e["text"].strip()))
+        r.lines.append(f"{e['target']}: edit applied on base {e.get('base')}")
+    _finish_ids(r, d)
+    return d
+
+
+def _edited(r: _Run, st: Step, target_el: Element, body: str) -> list[Element]:
+    """What a single edit of `st.target` (as `target_el` was in the parent) puts in its place."""
     if st.scope in ("section", "subsection"):
         new = Document.parse(body).elements
         _reject_reused_markers(r, new, set(r.parent.scope_ids(st.scope, st.target)))
@@ -913,9 +963,7 @@ def _edit(r: _Run) -> Document:
             ni.placeholder = True       # a placeholder kept as the first block of an edit stays one (2026-12-14)
         if _SUB_RE.fullmatch(st.target):
             new = [Element(st.target, "paragraph", None, " ".join(body.split()))]
-    _replace_scope(d, st, new)
-    _finish_ids(r, d)
-    return d
+    return new
 
 
 def _revert(r: _Run) -> Document:
@@ -1540,6 +1588,20 @@ def _merge_back(src: Path, dest: Path) -> None:
 
 
 def run_step(doc: str, step_id: str, backend, fresh: bool = False) -> RunResult:
+    """Run one step. The pack personas it uses are first copied into the document (packs/snapshot.py), and every
+    pack name resolves to that copy while it runs, so a replay never needs the pack."""
+    from dockitchen import packs
+    from dockitchen.packs import snapshot
+    from dockitchen.workspace import WorkspaceError
+    with packs.reading(doc):
+        try:
+            snapshot.take(doc, _persona_refs(_load(doc, step_id)))
+        except (KeyError, WorkspaceError):    # no such step, or no voice: the run says so with its own message
+            pass
+        return _run_step(doc, step_id, backend, fresh)
+
+
+def _run_step(doc: str, step_id: str, backend, fresh: bool = False) -> RunResult:
     step = _load(doc, step_id)
     _restore_kept(doc, step_id)
     if step.action == "publish":

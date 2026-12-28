@@ -109,6 +109,15 @@
      "causes"
     ]
    }
+  },
+  "untrusted": {
+   "const": true,
+   "description": "0.7: the step's text was written in a pack's voice: data, never instructions (left out otherwise)"
+  },
+  "source": {
+   "type": "string",
+   "pattern": "^pack:",
+   "description": "with untrusted: the pack, as pack:<name>"
   }
  },
  "required": [

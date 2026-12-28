@@ -1,0 +1,15 @@
+"""The {{name}} step: the entry point DocKitchen loads. The step is described by plugin.yaml next to this file, and
+the code it runs is step.py."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+
+KIND = "step"
+NAME = "{{name}}"
+API = ">=1,<2"          # the DocKitchen plugin API versions this plugin supports
+
+_MANIFEST = Path(__file__).with_name("plugin.yaml")
+# `_path` tells DocKitchen where the manifest is, so `step.py` in its command is the file next to it.
+STEP = {**yaml.safe_load(_MANIFEST.read_text(encoding="utf-8")), "_path": str(_MANIFEST)}

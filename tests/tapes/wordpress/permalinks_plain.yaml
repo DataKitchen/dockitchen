@@ -1,0 +1,8 @@
+# A site with Plain permalinks: /wp-json/ is not routed, so the theme's 404 page comes back, not JSON.
+- request:
+    method: POST
+    url: https://blog.example.com/wp-json/wp/v2/posts
+  response:
+    status: 404
+    headers: {Content-Type: text/html; charset=UTF-8}
+    body: "<!DOCTYPE html><html><head><title>Page not found</title></head><body>Nothing here</body></html>"

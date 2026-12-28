@@ -367,7 +367,8 @@ def _fix_text(doc: str, label: str, problems: list[str]) -> str:
     snap = tl.read_snapshot(doc)
     for st in (snap.template.get("steps") or []) if snap is not None else []:
         if st.get("when") == "shape-fails" and st.get("body"):
-            f = tl.snapshot_dir(doc) / "files" / str(st["body"])
+            from dockitchen.packs.names import to_path
+            f = tl.snapshot_dir(doc) / "files" / to_path(str(st["body"]))      # a pack's part: @<pack>/...
             if f.is_file():
                 lines += ["", f.read_text().strip()]
             break
@@ -451,7 +452,8 @@ def branch(req: Request) -> dict:
         texts[name] = {"instruction": text, "label": label[:120]} if label else text
         for key in ("voice", "destination"):
             if v.get(key):
-                sets.append(f"--version-set={name}.{key}={_ident(key, v[key], PERSONA)}")
+                pattern = None if key == "voice" else PERSONA       # a voice: routes.PARAMS, a pack's too (0.7)
+                sets.append(f"--version-set={name}.{key}={_ident(key, v[key], pattern)}")
     opts = []
     then = b.get("then")
     if then:
@@ -571,7 +573,8 @@ def comment_reopen(req: Request) -> dict:
 def comment_list(req: Request) -> dict:
     doc = _doc(req, write=False)
     out = bridge.run_cli(["comment", "list", doc, "--all"])
-    return {"comments": [c for c in out.get("comments") or [] if isinstance(c, dict)]}
+    # a review request (0.7) is not a comment to rebuild with: the review panel shows it
+    return {"comments": [c for c in out.get("comments") or [] if isinstance(c, dict) and not c.get("review")]}
 
 
 @route("POST", "/api/docs/{doc}/claim")

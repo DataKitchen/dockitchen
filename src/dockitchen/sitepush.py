@@ -91,10 +91,10 @@ def site_repo() -> Path | None:
 
 def writes_site(publisher: str) -> bool:
     """Does `publisher` write into `site_repo`? The publishers the workspace or its org pack defines (`publishers:`)
-    do; the bundled ones (file, command, webhook, website, local-site) never do."""
-    from dockitchen.workspace import current
-    s = current()
-    return s is not None and publisher in s.publishers
+    do; the bundled ones (file, command, webhook, website, local-site, wordpress) never do, even when a map entry
+    has their name (0.7, decision B: publishers.map_entry)."""
+    from dockitchen.publishers import map_entry
+    return map_entry(publisher) is not None
 
 
 def _git(repo: Path, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:

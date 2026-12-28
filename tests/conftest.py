@@ -52,18 +52,30 @@ def _no_real_user_config(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("USERPROFILE", str(home))         # Path.home() and ~ on Windows
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
     monkeypatch.setenv("DOCKITCHEN_CACHE", str(home / ".cache" / "dockitchen"))   # org packs: never the real cache
+    monkeypatch.setenv("DOCKITCHEN_PUBLIC_INDEX", "off")      # 0.7 (P12): search never reaches the real index
+    monkeypatch.delenv("DOCKITCHEN_PACKS_STATE", raising=False)   # a server a fixture started leaves its own there
 
 
 @pytest.fixture(autouse=True)
 def _server_flag_does_not_leak():
     """`server.prepare()` sets DOCKITCHEN_SERVER=1 for the process; under it the backends ignore a person's user config,
     so a test that called it must not change the next test's backend resolution on the same worker."""
-    before = os.environ.get("DOCKITCHEN_SERVER")
+    names = ("DOCKITCHEN_SERVER", "DOCKITCHEN_SINGLE_USER")     # 0.7: a single-user server's mark (human_review.py)
+    before = {k: os.environ.get(k) for k in names}
     yield
-    if before is None:
-        os.environ.pop("DOCKITCHEN_SERVER", None)
-    else:
-        os.environ["DOCKITCHEN_SERVER"] = before
+    for k, v in before.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+
+
+@pytest.fixture(autouse=True)
+def _no_plugin_allowlist(monkeypatch):
+    """`server.prepare()` puts the server's plugin allowlist in the process environment (DOCKITCHEN_PLUGINS_ALLOW); a
+    server a module or session fixture started leaves it there, and it would block every later test's installed
+    plugins. Each test starts without it (a test that wants one sets it), and gets the old value back after."""
+    monkeypatch.delenv("DOCKITCHEN_PLUGINS_ALLOW", raising=False)
 
 
 @pytest.fixture
@@ -212,6 +224,8 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "e2e: a new user's whole path against a real `dockitchen start` "
                                        "(tests/app/test_e2e_publish.py); select with -m e2e")
     config.addinivalue_line("markers", "real_model: calls a real model (needs DOCKITCHEN_E2E_ANTHROPIC_KEY, else skipped)")
+    config.addinivalue_line("markers", "docker_services: runs a service in Docker, such as a local WordPress "
+                                       "(needs DOCKITCHEN_E2E_DOCKER=1 and Docker, else skipped)")
 
 
 @pytest.fixture(autouse=True)

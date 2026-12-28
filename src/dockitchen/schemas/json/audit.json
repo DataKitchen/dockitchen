@@ -39,7 +39,9 @@
        "backend-plugin",
        "destination-plugin",
        "command-destination",
-       "venv"
+       "venv",
+       "image-maker-plugin",
+       "notifier-plugin"
       ]
      },
      "name": {

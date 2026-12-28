@@ -7,4 +7,4 @@ inputs:
   - {key: topic, label: Topic, required: true}
 brief: brief.md
 image_maker: sample-image-maker
-destinations: [file, html, linkedin, my-site, website, webhook, command]
+destinations: [file, html, linkedin, my-site, website, webhook, command, wordpress]

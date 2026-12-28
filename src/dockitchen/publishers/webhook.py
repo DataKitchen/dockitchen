@@ -2,111 +2,44 @@
 
 Settings: `url` (http or https), `secret` (the name of an environment or keychain key; its value goes in
 `Authorization: Bearer ...` and is never printed), `slug`. The body is `{slug, title, markdown, html}`. A 2xx answer
-is success and the record is `{status}`; anything else fails with the reason."""
+is success and the record is `{status}`; anything else fails with the reason.
+
+It is built on the destination base (publishers/service.py, 0.7 P3), which sends through publishers/net.py (0.7 P0):
+a redirect is refused; on a server the secret must be one the config's `publish.secrets` lets go to the URL's host,
+and the URL must resolve to a public address (a laptop server allows loopback; `publish.allow_private_hosts` lists the
+exceptions); a 429 answer is retried after the wait it asks for. A webhook keeps no post: it has no draft, no update
+and no unpublish, and nothing goes in published.json. Images stay at the paths the document gives them."""
 from __future__ import annotations
 
-import json
-import os
-import urllib.error
-import urllib.request
-from urllib.parse import urlsplit, urlunsplit
+from . import net
+from .net import NoRedirect as _NoRedirect  # noqa: F401 - notify.py's opener
+from .net import on_server, safe_reason, shown
+from .service import Client, Post, Remote, ServiceDestination
 
-from .base import PublishResult, html_of, markdown_of, slug_of, title_of
+__all__ = ["DESTINATION", "WebhookDestination", "on_server", "safe_reason", "shown"]
 
-TIMEOUT = 30
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kw):
-        return None
+TIMEOUT = net.TIMEOUT
 
 
-def shown(url: str) -> str:
-    """The URL as messages show it: scheme, host, port and path; never the user part, the query or the fragment,
-    where Slack- and Discord-style webhooks keep their secret."""
-    u = urlsplit(url)
-    host = u.hostname or ""
-    if ":" in host:
-        host = f"[{host}]"
-    try:
-        port = u.port
-    except ValueError:
-        port = None
-    return urlunsplit((u.scheme, host + (f":{port}" if port else ""), u.path, "", ""))
-
-
-def safe_reason(err: BaseException, url: str) -> str:
-    """Why a POST to `url` failed, as messages may show it: the error's reason with the URL as shown() shows it and
-    its user part, password, query and fragment as `***`."""
-    reason = str(getattr(err, "reason", err)).replace(url, shown(url))
-    u = urlsplit(url)
-    for part in (u.username, u.password, u.query, u.fragment):
-        if part:
-            reason = reason.replace(part, "***")
-    return reason
-
-
-SERVER_SECRET_PREFIX = "PUBLISH_"
-
-
-def on_server() -> bool:
-    """True in `dockitchen serve` and in the workers it starts."""
-    return "1" in (os.environ.get("DOCKITCHEN_SERVER"), os.environ.get("DOCKITCHEN_SERVER_JOB"))
-
-
-class WebhookDestination:
+class WebhookDestination(ServiceDestination):
     name = "webhook"
+    service = "webhook"
+    drafts = False              # a POST is not a draft: agents are refused (live_gate.py)
+    local_images = "keep"
     CONTRACT_SETTINGS = {"url": "http://127.0.0.1:9/contract"}
 
-    def validate(self, settings: dict) -> list[str]:
-        problems = []
-        url = settings.get("url")
-        if not isinstance(url, str) or urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).netloc:
-            problems.append("webhook needs url: an http or https address")
-        secret = settings.get("secret")
-        if secret is not None and (not isinstance(secret, str) or not secret):
-            problems.append("webhook secret must be the name of a key (an environment variable or keychain entry)")
-        elif secret and on_server() and not secret.startswith(SERVER_SECRET_PREFIX):
-            # a destination file is workspace content: on a server it may name only a PUBLISH_* variable, never a model
-            # key or anything else the server holds, and never a keychain entry
-            problems.append(f"webhook secret {secret} is refused on a server: name an environment variable that "
-                            f"starts with {SERVER_SECRET_PREFIX}")
-        return problems
+    def describe(self, post: Post, settings: dict) -> str:
+        return f"would POST {{slug, title, markdown, html}} for {post.slug!r} to {shown(settings['url'])}"
 
     def preview(self, doc, settings: dict) -> str:
-        problems = self.validate(settings)
-        if problems:
-            raise ValueError("; ".join(problems))
+        self._refuse_bad(settings)
         auth = f", Authorization from key {settings['secret']}" if settings.get("secret") else ""
-        return f"would POST {{slug, title, markdown, html}} for {slug_of(doc, settings)!r} to {shown(settings['url'])}{auth}"
+        return self.describe(self.post(doc, settings), settings) + auth
 
-    def publish(self, doc, settings: dict, dry_run: bool = False) -> PublishResult:
-        problems = self.validate(settings)
-        if problems:
-            raise ValueError("; ".join(problems))
-        if dry_run:
-            return PublishResult(target="(dry run)", record={})
-        headers = {"Content-Type": "application/json"}
-        name = settings.get("secret")
-        if name:
-            from dockitchen import keys
-            value = os.environ.get(name) if on_server() else keys.get(name)      # a server never reads the keychain
-            if not value:
-                raise ValueError(f"webhook secret {name} is not set (environment variable or keychain entry)")
-            headers["Authorization"] = f"Bearer {value}"
-        body = json.dumps({"slug": slug_of(doc, settings), "title": title_of(doc), "markdown": markdown_of(doc),
-                           "html": html_of(doc)}).encode()
-        req = urllib.request.Request(settings["url"], data=body, headers=headers, method="POST")
-        try:
-            with urllib.request.build_opener(_NoRedirect).open(req, timeout=TIMEOUT) as resp:
-                status = resp.status
-        except urllib.error.HTTPError as e:
-            raise ValueError(f"webhook {shown(settings['url'])} answered {e.code} {e.reason}") from None
-        except (urllib.error.URLError, OSError) as e:
-            raise ValueError(f"webhook {shown(settings['url'])} failed: {safe_reason(e, settings['url'])}") from None
-        if not 200 <= status < 300:
-            raise ValueError(f"webhook {shown(settings['url'])} answered {status}")
-        return PublishResult(target="webhook", record={"status": status})
+    def create(self, client: Client, post: Post, settings: dict) -> Remote:
+        resp = client.request("POST", "", json={"slug": post.slug, "title": post.title, "markdown": post.markdown,
+                                                "html": post.html})
+        return Remote(extra={"status": resp.status})      # no id: nothing to keep
 
 
 DESTINATION = WebhookDestination

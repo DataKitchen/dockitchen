@@ -480,7 +480,7 @@ def test_unknown_event_refused(ws):
     code, out, err = run(ws, "workspace", "--json")
     assert code == 2 and "unknown event 'deploy'" in json.loads(out)["error"]
     for bad, msg in (({"notify": {"on": ["request"]}}, "notify must be a list"),
-                     ([{"on": ["request"], "kind": "email", "secret": "X"}], "kind must be slack or webhook"),
+                     ([{"on": ["request"], "kind": "e mail", "secret": "X"}], "kind must be a notifier's name"),
                      ([{"on": ["request"], "kind": "slack"}], "needs secret"),
                      ([{"on": [], "kind": "slack", "secret": "X"}], "on must list events"),
                      (["slack"], "must be a mapping"),

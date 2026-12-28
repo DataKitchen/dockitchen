@@ -14,9 +14,12 @@ from dockitchen.plugins.registry import API_VERSION, Plugin, PluginError
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    from dockitchen import publishers, steps_bundled
+    from dockitchen import notify, publishers, steps_bundled
+    from dockitchen.backends import images
     monkeypatch.setattr(steps_bundled, "register", lambda: None)      # these tests count plugins: no bundled steps
     monkeypatch.setattr(publishers, "register", lambda: None)         # ... and no bundled destinations
+    monkeypatch.setattr(images, "register", lambda: None)             # ... image makers
+    monkeypatch.setattr(notify, "register", lambda: None)             # ... or notifiers
     saved = dict(registry._bundled)
     registry._bundled.clear()
     registry._reset()
@@ -88,11 +91,9 @@ def test_api_version_mismatch_refused(monkeypatch):
     assert "old" in msg and "1" in msg and "7" in msg
 
 
-def test_precedence_workspace_pack_entry_bundled(tmp_workspace, monkeypatch):
-    registry.register_bundled("step", "shout", {"from": "bundled"})
-    assert registry.find("step", "shout").source == "bundled"
+def test_precedence_workspace_pack_entry(tmp_workspace, monkeypatch):
     _entry_points(monkeypatch, _EP(_module("step", "shout", obj={"from": "entry"})))
-    assert registry.find("step", "shout").obj == {"from": "entry"}          # entry point beats bundled
+    assert registry.find("step", "shout").obj == {"from": "entry"}
     root = tmp_workspace(org={"name": "acme", "path": "org/acme"}).resolve()
     pack = root / "org" / "acme"
     _manifest(pack / "plugins" / "shout" / "plugin.yaml", description="pack")
@@ -108,8 +109,30 @@ def test_precedence_workspace_pack_entry_bundled(tmp_workspace, monkeypatch):
     won = registry.find("step", "shout")                                     # workspace beats pack
     assert won.source == f"workspace:{root / 'mine' / 'plugin.yaml'}" and won.obj["description"] == "workspace"
     assert [(w.source.split(":")[0], l.source.split(":")[0]) for w, l in registry.shadowed()] == [
-        ("workspace", "pack"), ("workspace", "entry-point"), ("workspace", "bundled")]
+        ("workspace", "pack"), ("workspace", "entry-point")]
     assert [p.source.split(":")[0] for p in registry.all_plugins("step")] == ["workspace"]
+
+
+def test_a_builtin_wins_every_name_clash(tmp_workspace, monkeypatch):
+    """0.7 P2 (the design doc): a built-in always wins a name clash. A workspace, pack or installed plugin of a
+    bundled plugin's kind and name is refused with the reason, never used, and not merely shadowed."""
+    registry.register_bundled("step", "shout", {"from": "bundled"})
+    _entry_points(monkeypatch, _EP(_module("step", "shout", obj={"from": "entry"})))
+    root = tmp_workspace(org={"name": "acme", "path": "org/acme"}).resolve()
+    pack = root / "org" / "acme"
+    _manifest(pack / "plugins" / "shout" / "plugin.yaml")
+    (pack / "dockitchen.org.yaml").write_text(yaml.safe_dump({"plugins": {"shout": "plugins/shout/plugin.yaml"}}))
+    _manifest(root / "mine" / "plugin.yaml")
+    (root / workspace.FILE).write_text(yaml.safe_dump(
+        {"org": {"name": "acme", "path": "org/acme"}, "plugins": {"shout": "mine/plugin.yaml"}}))
+    workspace._load.cache_clear()
+    assert registry.find("step", "shout").obj == {"from": "bundled"}
+    assert registry.shadowed() == []
+    clashes = [e for e in registry.refused() if e.name == "shout"]
+    assert sorted(e.source.split(":")[0] for e in clashes) == ["entry-point", "pack", "workspace"]
+    assert all(e.kind == "step" and "a built-in always wins a name clash" in e.reason for e in clashes)
+    registry.register_bundled("backend", "shout", object())         # another kind's built-in clashes with nothing
+    assert registry.find("step", "shout").obj == {"from": "bundled"}
 
 
 def test_unknown_name_lists_known():
@@ -120,21 +143,28 @@ def test_unknown_name_lists_known():
     assert "gamma" in str(e.value) and "alpha" in str(e.value) and "beta" in str(e.value)
 
 
-def test_plugins_command_shows_source_and_shadowed(monkeypatch, capsys):
+LAPTOP_WHY = "installed; no server allowlist here, so every installed plugin runs"
+
+
+def test_plugins_command_shows_source_why_and_clashes(monkeypatch, capsys):
     registry.register_bundled("step", "shout", {"from": "bundled"})
     registry.register_bundled("backend", "fake", object())
-    _entry_points(monkeypatch, _EP(_module("step", "shout")))
+    _entry_points(monkeypatch, _EP(_module("step", "shout")), _EP(_module("step", "yell"), name="yell"))
     assert cli.main(["plugins"]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert "backend fake bundled" in out
-    assert "step shout entry-point:acme-plugins" in out
-    assert "shadowed:" in out
-    assert any("step shout bundled" in line and "entry-point:acme-plugins" in line for line in out)
+    assert "backend fake bundled  (allowed: built in)" in out
+    assert "step shout bundled  (allowed: built in)" in out
+    assert f"step yell entry-point:acme-plugins  (allowed: {LAPTOP_WHY})" in out
+    assert out[out.index("refused:") + 1].startswith("  step shout entry-point:acme-plugins: a built-in step named "
+                                                     "shout ships with DocKitchen")
+    assert "blocked:" not in out and "shadowed:" not in out
     assert cli.main(["plugins", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert {"kind": "step", "name": "shout", "source": "entry-point:acme-plugins",
-            "api_version": 1} in data["plugins"]
-    assert data["shadowed"][0]["name"] == "shout"
+    assert {"kind": "step", "name": "yell", "source": "entry-point:acme-plugins", "api_version": 1, "api": "1",
+            "allowed": True, "why": LAPTOP_WHY} in data["plugins"]
+    assert [(e["name"], e["kind"], e["source"]) for e in data["refused"]] == [
+        ("shout", "step", "entry-point:acme-plugins")]
+    assert data["blocked"] == [] and data["shadowed"] == []
 
 
 def test_manifest_schema_rejects_missing_api_version(tmp_workspace):
@@ -144,10 +174,12 @@ def test_manifest_schema_rejects_missing_api_version(tmp_workspace):
     registry._reset()
     with pytest.raises(PluginError) as e:
         registry.find("step", "shout")
-    assert "api_version" in str(e.value)
+    assert "api_version" in str(e.value) and "api (a range" in str(e.value)       # 0.7: either form, one required
     sch = json.loads((registry.SCHEMAS / "manifest.schema.json").read_text())
-    assert templates_lib.check_schema({"kind": "step"}, sch, "manifest") == ["manifest: missing api_version"]
+    assert templates_lib.check_schema({}, sch, "manifest") == ["manifest: missing kind"]
     assert templates_lib.check_schema({"api_version": 1, "kind": "step"}, sch, "manifest") == []
+    assert templates_lib.check_schema({"api": ">=1,<2", "kind": "notifier"}, sch, "manifest") == []
+    assert templates_lib.check_schema({"api": "one", "kind": "step"}, sch, "manifest") != []
     json.loads((registry.SCHEMAS / "findings.schema.json").read_text())
 
 
@@ -205,9 +237,10 @@ def test_refusal_of_other_kind_does_not_block(monkeypatch):
         registry.find("step", "shout")
 
 
+@pytest.mark.trust_gate
 def test_plugins_command_shows_a_publishers_map_entry_winning(tmp_workspace, capsys):
-    """I5 (Review Focus 1): a `publishers:` map entry wins at publish time (Ruling T8a), so `dockitchen plugins` shows
-    it as the destination and the same-named registry plugin as shadowed by it; a map-only name is listed too."""
+    """I5 (Review Focus 1): a `publishers:` map entry wins over a plugin at publish time (Ruling T8a); a map-only name
+    is listed too. 0.7 (decision B): a map entry named like a built-in is refused, "rename it", and the built-in wins."""
     root = tmp_workspace(publishers={"file": "pub.py", "blog": "pub.py"})
     (root / "pub.py").write_text("def file(doc, text, settings):\n    pass\n\ndef blog(doc, text, settings):\n    pass\n")
     registry.register_bundled("destination", "file", object())
@@ -216,10 +249,16 @@ def test_plugins_command_shows_a_publishers_map_entry_winning(tmp_workspace, cap
     pub = f"publishers:{root.resolve() / 'pub.py'}"
     assert cli.main(["plugins"]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert f"destination file {pub}" in out and f"destination blog {pub}" in out
-    assert "destination webhook bundled" in out and "destination file bundled" not in out
-    assert f"  destination file bundled (shadowed by {pub})" in out
+    why = "(allowed: workspace code; runs once a person approves it, as code_approval: ask says)"
+    assert f"destination blog {pub}  {why}" in out
+    assert "destination webhook bundled  (allowed: built in)" in out
+    assert "destination file bundled  (allowed: built in)" in out
+    assert not any(line.startswith(f"destination file {pub}") for line in out)
+    refused = [line for line in out if line.startswith(f"  destination file {pub}: ")]
+    assert refused and "rename it" in refused[0] and "built-in always wins" in refused[0]
     assert cli.main(["plugins", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert {"kind": "destination", "name": "file", "source": pub, "api_version": API_VERSION} in data["plugins"]
-    assert [(s["source"], s["shadows"]["source"]) for s in data["shadowed"]] == [(pub, "bundled")]
+    assert {"kind": "destination", "name": "blog", "source": pub, "api_version": API_VERSION, "api": "",
+            "allowed": True, "why": why[len("(allowed: "):-1]} in data["plugins"]
+    assert data["shadowed"] == []
+    assert [(r["name"], r["source"]) for r in data["refused"]] == [("file", pub)]

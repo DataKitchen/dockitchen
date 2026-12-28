@@ -1,0 +1,13 @@
+from dockitchen.testing import contract
+
+from {{package}}.plugin import BACKEND, NAME
+
+
+def test_contract():
+    assert contract.check_backend(NAME) == []
+
+
+def test_complete_answers():
+    done = BACKEND().complete("You are terse.", "Say hello to the team.", "small")
+    assert "5 words" in done.text
+    assert done.model == f"{NAME}:small"

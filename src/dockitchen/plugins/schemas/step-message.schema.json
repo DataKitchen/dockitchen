@@ -83,7 +83,8 @@
     "error": {
       "type": "object",
       "required": ["type", "message"],
-      "properties": {"type": {"enum": ["error"]}, "message": {"type": "string"}}
+      "properties": {"type": {"enum": ["error"]}, "message": {"type": "string"},
+                     "crash": {"type": "boolean", "description": "true when the step crashed (an uncaught exception, or it returned no text) rather than refused on purpose"}}
     }
   }
 }

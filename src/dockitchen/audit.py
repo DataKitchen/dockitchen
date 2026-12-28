@@ -43,6 +43,10 @@ from urllib.parse import urlsplit
 from dockitchen import jsonout
 
 KINDS = ("python-step", "step-plugin", "backend-plugin", "destination-plugin", "command-destination", "venv")
+# a plugin kind as the audit names it; image makers and notifiers come only installed or bundled (trusted by install),
+# so they are not in KINDS, the kinds a workspace can hold
+PLUGIN_KINDS = {"backend": "backend-plugin", "step": "step-plugin", "destination": "destination-plugin",
+                "image_maker": "image-maker-plugin", "notifier": "notifier-plugin"}
 WHY = ("model", "git", "destination", "org-pack", "notify")
 GROUP = "dockitchen.plugins"
 PACKAGE = Path(__file__).resolve().parent
@@ -436,7 +440,7 @@ def _entry_points(notes: list[str]) -> list[dict]:
             notes.append(f"entry point {ep.name} ({dist_name}): its module {module} is not in the package's record "
                          f"(an editable install?), so its file and sha256 are not shown")
         kind = _module_kind(path)
-        mapped = {"backend": "backend-plugin", "step": "step-plugin", "destination": "destination-plugin"}.get(kind)
+        mapped = PLUGIN_KINDS.get(kind)
         if mapped is None:
             notes.append(f"entry point {ep.name} ({dist_name}): its kind is not readable without importing it; "
                          f"listed as step-plugin")
@@ -450,10 +454,8 @@ def _entry_points(notes: list[str]) -> list[dict]:
 def _bundled() -> list[dict]:
     import sys
 
-    from dockitchen import publishers, steps_bundled
     from dockitchen.plugins import registry
-    publishers.register()
-    steps_bundled.register()
+    registry._register_bundled()
     out = []
     for name, file in sorted(BUNDLED_BACKENDS.items()):
         out.append(_item("backend-plugin", name, PACKAGE / "backends" / file, "bundled",
@@ -462,10 +464,11 @@ def _bundled() -> list[dict]:
         if kind == "step" and isinstance(p.obj, dict) and p.obj.get("_path"):
             out.append(_item("step-plugin", name, Path(p.obj["_path"]), "bundled",
                              "subprocess: " + _argv_text([str(a) for a in p.obj.get("command") or []]), trusted=True))
-        elif kind == "destination":
-            mod = sys.modules.get(type(p.obj).__module__)
+        elif kind in ("destination", "image_maker", "notifier"):
+            cls = p.obj if isinstance(p.obj, type) else type(p.obj)
+            mod = sys.modules.get(cls.__module__)
             if mod is not None and getattr(mod, "__file__", None):
-                out.append(_item("destination-plugin", name, Path(mod.__file__), "bundled",
+                out.append(_item(PLUGIN_KINDS[kind], name, Path(mod.__file__), "bundled",
                                  "python, in the dockitchen process", trusted=True))
     return out
 

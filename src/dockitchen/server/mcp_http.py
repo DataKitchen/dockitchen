@@ -77,7 +77,8 @@ TOOL_NOTES = (
     "comment bodies) is passed through files. A write on a document names its version (`version`: the document's "
     "`main` step from status, or from the last result): when the document has moved on it is refused, changing "
     "nothing, with \"read it again\". `edit` is checked per paragraph: `version` is the step you read the paragraph "
-    "at, and only a paragraph that changed since answers {conflict: true, ...}. Every result about a document "
+    "at, and only a paragraph that changed since answers {conflict: true, ...}; `edit_many` does the same for several "
+    "paragraphs in one step and one job. Every result about a document "
     "carries its current `version`.")
 
 
@@ -229,7 +230,7 @@ def _on_auth_error(_conn: HTTPConnection, exc: Exception) -> JSONResponse:
     return JSONResponse({"error": "invalid token"}, 401)
 
 
-def requester_for(who: CallingAccount | None) -> Requester:
+def requester_for(who: CallingAccount | None, agent: str = "") -> Requester:
     """The `Requester` a job of `who` runs as: `account` is the account's unique user id (budgets and job rows key
     on it), `user_id` its short normalized form (step ids, DOCKITCHEN_USER), and name and email the git author and
     Requested-by trailer. Raises MCPUserError when there is no account, its id normalizes to nothing, or a field
@@ -242,10 +243,36 @@ def requester_for(who: CallingAccount | None) -> Requester:
         raise MCPUserError("this account cannot run jobs: its user id has no letter or digit; ask an admin to fix it")
     try:
         return Requester(user_id=short, name=who.name or who.user_id, email=who.email, via="mcp",
-                         account=who.user_id, voice=who.voice)
+                         account=who.user_id, voice=who.voice, agent=agent)
     except ValueError as e:
         LOG.warning("account %s cannot run jobs: %s", who.user_id, e)
         raise MCPUserError("this account cannot run jobs: ask an admin to fix its name or email") from None
+
+
+def client_name(server: Server) -> str:
+    """The MCP client's own name for itself (`clientInfo.name` from its initialize, such as `claude-code`), cleaned
+    to plain characters; "" when it gave none. Only a label for the record: who is calling is the account."""
+    import re
+    try:
+        info = server.request_context.session.client_params.clientInfo
+    except (LookupError, AttributeError):
+        return ""
+    raw = f"{getattr(info, 'name', '') or ''} {getattr(info, 'version', '') or ''}".strip()
+    return re.sub(r"[^A-Za-z0-9 ._()/-]", "", raw)[:64].strip()
+
+
+def _audit_pack_request(who: CallingAccount, rec) -> None:
+    """A `pack_requested` audit row for an agent's pack request (never raises)."""
+    if not isinstance(rec, dict):
+        return
+    try:
+        from dockitchen.server import audit, db
+        with db.session() as s:
+            audit.record(s, "pack_requested", who, via="mcp", request=rec.get("id"), pack_action=rec.get("action"),
+                         name=rec.get("name"), source=rec.get("source"), ref=rec.get("ref"), commit=rec.get("commit"),
+                         agent=rec.get("agent"))
+    except Exception:  # noqa: BLE001 - an audit row that cannot be written never costs the caller their result
+        LOG.exception("could not audit a pack request")
 
 
 def _caller(server: Server) -> CallingAccount | None:
@@ -280,6 +307,45 @@ class _Table:
         return self.admin
 
 
+REVIEW_TOOLS = ("request_review", "reviews_waiting", "review_cancel", "review_move")
+
+
+def _review_tool(cfg: ServerConfig, name: str, arguments: dict, who: CallingAccount, requester) -> dict:
+    """A human review tool on a team server (0.7): its arguments checked as every tool's, then server/human_review.py,
+    so the reviewer is an account here, the request is audited and Slack tags the reviewer. MCP never accepts."""
+    from pathlib import Path
+
+    from sqlalchemy import select
+
+    from dockitchen.server import db, human_review as srv
+    from dockitchen.server.models import Account
+    tool = mcp_tools.TOOLS[name]
+    try:
+        mcp_tools.check(tool, arguments or {}, True)
+    except mcp_tools.ArgError as e:
+        return mcp_tools.result({"error": str(e), "code": 2})
+    a = arguments or {}
+    root = Path(cfg.workspace)
+    try:
+        if name == "reviews_waiting":
+            return mcp_tools.result({"code": 0, **srv.waiting(requester.user_id, root)})
+        with db.session() as session:
+            account = session.scalar(select(Account).where(Account.user_id == who.user_id))
+            if name == "request_review":
+                c = srv.ask(cfg, root, session, requester, account, a["doc"], a["reviewer"], a["to"], due=a.get("due"),
+                            note=a.get("note"), settings=a.get("settings") or {}, via="mcp")
+                out = {"code": 0, "comment": c, "held": True}
+            elif name == "review_cancel":
+                out = {"code": 0, **srv.cancel(cfg, root, session, requester, account, a["doc"], a["id"], via="mcp")}
+            else:
+                out = {"code": 0, **srv.move(cfg, root, session, requester, account, a["doc"], a["id"], a["reviewer"],
+                                             via="mcp")}
+            session.commit()
+        return mcp_tools.result(out)
+    except srv.ReviewError as e:
+        return mcp_tools.result({"error": e.message, "code": 2})
+
+
 def build_server(cfg: ServerConfig, executor) -> Server:
     """The low-level MCP `Server` for one instance: `list_tools` and `call_tool` over `mcp_tools`."""
     server = Server(f"dockitchen-{cfg.instance}", version=__version__, instructions=skill_text(cfg))
@@ -298,10 +364,13 @@ def build_server(cfg: ServerConfig, executor) -> Server:
         return [types.Tool(name=t["name"], description=t["description"], inputSchema=t["inputSchema"],
                            annotations=types.ToolAnnotations(**t["annotations"])) for t in listed]
 
-    def run(name: str, arguments: dict, who: CallingAccount) -> dict:
+    def run(name: str, arguments: dict, who: CallingAccount, agent: str = "") -> dict:
         token = current_account.set(who)
         try:
-            requester = requester_for(who)
+            requester = requester_for(who, agent)
+            from dockitchen.server import human_review as _hr
+            if name in REVIEW_TOOLS and _hr.team(cfg):     # 0.7: through server/human_review.py (accounts, audit, Slack)
+                return _review_tool(cfg, name, arguments, who, requester)
             try:
                 out = mcp_tools.call(name, arguments, cfg.workspace, requester=requester, submit=submit,
                                      instance=cfg.instance, backend=resolved_backend(getattr(executor, "cfg", cfg)),
@@ -314,6 +383,8 @@ def build_server(cfg: ServerConfig, executor) -> Server:
                     lost = []
                 if lost:        # Review Focus 3: told once, on the requester's next call after the restart
                     out = mcp_tools.result({**out["structuredContent"], "lost_jobs": lost})
+                if name == "request_pack" and not out.get("isError"):     # 0.7: an agent's pack request is audited
+                    _audit_pack_request(who, out["structuredContent"].get("request"))
                 return out
             except (Busy, BudgetExceeded) as e:
                 version = mcp_tools.version_for(arguments, cfg.workspace)
@@ -345,7 +416,7 @@ def build_server(cfg: ServerConfig, executor) -> Server:
             return await mcp_admin.call(name, arguments or {}, who, db._require(), ctx.session,
                                         instance=cfg.instance, related_request_id=ctx.request_id)
         LOG.info("tool %s called by %s", name, who.user_id)
-        return await workers.run_on_worker_thread(run, name, arguments or {}, who)
+        return await workers.run_on_worker_thread(run, name, arguments or {}, who, client_name(server))
 
     sdk_handler = server.request_handlers[types.CallToolRequest]
 

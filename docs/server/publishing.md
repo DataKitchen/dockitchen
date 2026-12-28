@@ -17,6 +17,9 @@ not matter: every destination publishes at once, as a job.
 
 Since 0.6.5 an agent may publish live and take a live post down, with no second yes. This reverses 0.6.2, where
 agents made drafts only; `publish: agents_live: false` brings that back (see [The off switch](#the-off-switch)).
+A person at a terminal is still asked (0.7): `dockitchen publish` and `dockitchen unpublish` ask before a live publish
+or a live takedown when they run at a terminal, and `--yes` answers for a script. The server, its jobs and an agent
+with no terminal are never asked.
 
 - `request_publish` (MCP) goes up as its settings say, and may ask for `draft: false`. An explicit `draft: true`, from
   the request, the destination or the template, still makes a draft.
@@ -168,6 +171,55 @@ Restart the service after a change. Only a publish job's worker gets them, and o
 a destination cannot ask for any variable that does not start with `PUBLISH_` (so never for the model's key or the
 signing keys). When a named variable is not set, the publish fails before the program runs, and the message names
 the variable, never a value.
+
+## Where a destination may send
+
+A destination's `url` is workspace content: anyone who can push to the workspace or its org pack can change it. So
+on a server every destination that sends over the network (the bundled `webhook`, and a plugin destination that uses
+`dockitchen.publishers.net`) is held to three rules:
+
+- **No redirects.** A `3xx` answer fails the publish ("answered 302, a redirect to ..."). Point the destination at the
+  final address. This holds on your own computer too.
+- **Public addresses only.** The URL's host is looked up once, every address it resolves to is checked, and the
+  connection goes to the address that was checked, so a name that resolves to something else a second later (DNS
+  rebinding) gets nowhere. Refused: loopback (`127.0.0.0/8`, `::1`), private (`10/8`, `172.16/12`, `192.168/16`,
+  `fc00::/7`), link-local (`169.254/16`, `fe80::/10`), shared (`100.64/10`), unspecified, multicast and reserved
+  addresses, and the cloud metadata addresses (`169.254.169.254`, `fd00:ec2::254`, `169.254.170.2`, `168.63.129.16`,
+  `100.100.100.200`). A laptop server (`dockitchen start`) allows loopback, so a receiver on your own computer works;
+  `dockitchen publish` outside a server has no address rule.
+- **Secrets bound to hosts.** A `PUBLISH_*` secret bound to a host is sent to that host and no other. A destination
+  that names it with a URL on any other host fails its check before any job, with the binding in the message.
+
+Both lists live in the server config:
+
+```yaml
+publish:
+  secrets:
+    PUBLISH_GHOST_KEY: ghost.example.com      # sent only to ghost.example.com
+    PUBLISH_HOOK_TOKEN: hooks.example.com
+  allow_private_hosts:                        # internal hosts a destination may reach
+    - wiki.internal                           # a host name: matches the URL's host exactly
+    - 10.20.0.0/16                            # an address or a network: matches what the host resolves to
+```
+
+- `secrets`: `PUBLISH_*` name to one host (a name or an address; no `https://`, port or path). A host matches
+  exactly: `ghost.example.com` does not cover `www.ghost.example.com`. A secret with no binding is sent wherever its
+  destination points, as before 0.7.
+- `allow_private_hosts`: host names, addresses and CIDR networks. A metadata address is never allowed, and the server
+  refuses to start when the list names one (or a network that holds one).
+- A `command` destination may not use a bound secret: it runs its own program, and DocKitchen cannot hold that
+  program to a host. Remove the binding, or send through a destination that uses `dockitchen.publishers.net`.
+- Restart the service after a change. The server hands both lists to its publish workers. It ignores
+  `DOCKITCHEN_PUBLISH_ALLOW_PRIVATE` and `DOCKITCHEN_PUBLISH_SECRET_HOSTS` in the environment that starts it: only the
+  config counts.
+- A bound secret goes only over https, except to a loopback address.
+- An IPv6 address that carries an IPv4 address (IPv4-mapped, IPv4-translated, IPv4-compatible or NAT64
+  `64:ff9b::/96`) is judged by that IPv4 address; the local-use NAT64 prefix `64:ff9b:1::/48` is refused.
+- A server never sends a destination's request through a proxy from its environment (`HTTPS_PROXY`, `HTTP_PROXY`):
+  it connects to the address it checked. `dockitchen publish` on your own computer, with no server, uses them.
+
+These rules hold workspace content to what the admin allowed. They are not a sandbox for plugin code: an installed
+plugin runs with the service account's rights, and one that opens its own connections is not held by them.
 
 ## Publish to the website from the server
 

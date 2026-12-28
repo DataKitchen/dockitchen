@@ -1,8 +1,9 @@
-"""The audit log (Task 23, C7, C23): who signed in, was refused, used a token, published, changed a setting or spent
-model calls. `publish_live_by_agent` and `unpublish_live_by_agent` (0.6.5) are an agent's live publish or unpublish,
-with the `agent` and the person it acted `for` (live_gate.py). `publish_refused` and `unpublish_refused` (0.6.2) are
-an agent's publish or unpublish that only a person may make, when `publish: agents_live` is false, with the `reason`
-it was told. `record(session, action, account, **fields)` writes one `audit_log` row.
+"""The audit log (Task 23, C7, C23): who signed in, was refused, used a token, published, changed a setting, spent
+model calls or (0.7) changed the workspace's packs. `publish_live_by_agent` and `unpublish_live_by_agent` (0.6.5) are
+an agent's live publish or unpublish, with the `agent` and the person it acted `for` (live_gate.py).
+`publish_refused` and `unpublish_refused` (0.6.2) are an agent's publish or unpublish that only a person may make, when
+`publish: agents_live` is false, with the `reason` it was told. `record(session, action, account, **fields)` writes one
+`audit_log` row.
 
 - The row is written in a transaction of its own, on the session's engine, so it stays when the caller rolls back (a
   refusal's own request often does) and never commits half of the caller's work. A failed write is logged, never
@@ -39,7 +40,23 @@ ACTIONS = ("signin", "signin_failed", "signout", "denied", "token_used", "token_
            # Admin account operations (Task 30): the row's account is the admin who acted, `target` the account.
            "account_created", "account_approved", "account_declined", "account_disabled", "account_enabled",
            "account_deleted", "password_reset", "password_changed", "admin_granted", "admin_revoked", "tokens_revoked",
-           "totp_reset")
+           "totp_reset",
+           # Packs (0.7, P13): an agent's request, and a person's add, update, remove or decline in the app. Each row
+           # names the pack, its source, ref and commit; `requested_by` the agent when one asked.
+           "pack_requested", "pack_added", "pack_updated", "pack_removed", "pack_declined",
+           # `pack_fetched`: the server fetched a packs.lock entry's commit for the first time (a fresh clone), with
+           # the entry's name, source, tag, commit and approved_by.
+           "pack_fetched",
+           # Plugins (0.7, P2): an installed plugin the server config's `plugins: allow:` blocked, one row per plugin at
+           # each start, with `plugin`, `package`, `version` and `reason`.
+           "plugin_blocked",
+           # Human review before publishing (0.7, server/human_review.py): who asked whom for which destination, who
+           # accepted (with the step the yes is) or asked for changes, a cancel and a move; `publish_refused` carries a
+           # live publish the review held (from MCP or the app's Publish box, with `waits_for`); `review_refused` an
+           # answer refused (the asker's own, or a 403).
+           "review_requested", "review_accepted", "review_changes_asked", "review_cancelled", "review_moved",
+           "review_refused",
+           "account_slack_set")
 # The OAuth server's own events (Task 18), kept as they were.
 OAUTH_ACTIONS = ("oauth_consent", "oauth_code_reuse", "oauth_refresh_reuse", "oauth_refresh_replayed",
                  "oauth_token_issued", "oauth_token_refreshed", "oauth_token_revoked")

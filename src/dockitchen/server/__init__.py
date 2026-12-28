@@ -105,10 +105,75 @@ def laptop_env(cfg: config_mod.ServerConfig) -> dict[str, str]:
 
 def _set_laptop_env(cfg: config_mod.ServerConfig) -> None:
     """Put `laptop_env` into this process's environment (its workers inherit it through env.TUNING). Off laptop the
-    three names are taken out, so a value left in the shell cannot change a team server."""
-    for name in LAPTOP_ENV:
+    three names are taken out, so a value left in the shell cannot change a team server. A single-user server (laptop
+    mode too) also gets `DOCKITCHEN_SINGLE_USER=1`: one person, no human review (human_review.on_team_server)."""
+    from dockitchen import human_review
+    for name in (*LAPTOP_ENV, human_review.SINGLE_USER_ENV):
         os.environ.pop(name, None)
     os.environ.update(laptop_env(cfg))
+    if cfg.single_user or cfg.laptop:
+        os.environ[human_review.SINGLE_USER_ENV] = "1"
+
+
+def _set_plugins_env(cfg: config_mod.ServerConfig) -> list[dict]:
+    """The installed plugins this server and its workers run (plugins/allow.py): DOCKITCHEN_PLUGINS_ALLOW, taken out
+    first so a value in the shell cannot loosen the config. Each installed plugin it blocks is logged (never
+    imported), and returned ({plugin, package, version, reason}) for the audit log once the database is up."""
+    import importlib.metadata
+    from dockitchen.plugins import allow, registry
+    from dockitchen.packs import pull
+    os.environ.pop(allow.ENV, None)
+    os.environ.update(config_mod.plugins_env(cfg))
+    from dockitchen import packs
+    from dockitchen.packs import index
+    os.environ.pop(pull.ALLOW_URLS_ENV, None)       # packs: allow_urls: (0.7), the same way: never from the shell
+    os.environ.pop(packs.STATE_ENV, None)
+    if not cfg.laptop:
+        os.environ.pop(index.PUBLIC_ENV, None)      # packs: public_index: on a server; a laptop keeps the variable
+    os.environ.update(config_mod.packs_env(cfg))
+    registry._reset()           # entry points read before this are read again, under the allowlist
+    blocked = []
+    for ep in importlib.metadata.entry_points(group="dockitchen.plugins"):
+        dist = getattr(ep, "dist", None)
+        reason = allow.refusal(ep.name, getattr(dist, "version", None))
+        if reason:
+            LOG.warning("instance %s: plugin %s blocked: %s", cfg.instance, ep.name, reason)
+            blocked.append({"plugin": ep.name, "package": str(getattr(dist, "name", "") or ""),
+                            "version": str(getattr(dist, "version", "") or ""), "reason": reason})
+    return blocked
+
+
+def _blocked_after_import(cfg: config_mod.ServerConfig) -> list[dict]:
+    """The installed plugins refused after their import ({plugin, package, version, reason}): an entry point the
+    allowlist names whose module declares another NAME that it does not (registry._admit). Reading the entry points
+    imports the allowed ones, so this runs only once the allowlist is in force (after _set_plugins_env). Each is
+    logged, and audited as `plugin_blocked` like one blocked before its import."""
+    from dockitchen.plugins import registry
+    out = []
+    try:
+        _, bad = registry._entry_points()
+    except Exception:  # noqa: BLE001 - a broken install is refused per plugin, never stops the start here
+        return out
+    for e in bad:
+        if isinstance(e, registry.PluginBlocked) and e.kind is not None:     # kind is known only after the import
+            LOG.warning("instance %s: plugin %s blocked: %s", cfg.instance, e.name, e.reason)
+            package = (e.source or "").split(":", 1)[1] if ":" in (e.source or "") else ""
+            out.append({"plugin": e.name, "package": package, "version": str(getattr(e, "version", "") or ""),
+                        "reason": e.reason})
+    return out
+
+
+def _audit_blocked_plugins(engine, blocked: list[dict]) -> None:
+    """One `plugin_blocked` audit row for each installed plugin the allowlist blocked at this start (P2: the startup
+    log line alone scrolls away). Never raises: audit.record logs a failed write."""
+    if not blocked:
+        return
+    from sqlalchemy.orm import Session
+
+    from dockitchen.server import audit
+    with Session(engine) as s:
+        for b in blocked:
+            audit.record(s, "plugin_blocked", None, **b)
 
 
 def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
@@ -118,6 +183,7 @@ def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
     caller something to close (closing twice is safe)."""
     from dockitchen.server import db, dbupgrade, pg, statedir
     os.environ["DOCKITCHEN_SERVER"] = "1"
+    blocked = _set_plugins_env(cfg)     # before anything reads the registry: a blocked plugin is never imported
     config_mod.validate(cfg)
     if cfg.code_approval == "off":      # the server's own trust gate, and every worker through env.tuning()
         os.environ.update(config_mod.trust_env(cfg))
@@ -125,7 +191,7 @@ def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
         LOG.warning("instance %s: code_approval is off: %s", cfg.instance,
                     "workspace code runs without approval" if mode == "all"
                     else f"DOCKITCHEN_TRUST={mode} in the environment wins")
-    os.environ.update(config_mod.publish_env(cfg))     # the site clone and push branch: this process and its workers
+    config_mod.apply_publish_env(cfg)     # the site clone and push branch: this process and its workers
     _load_secrets(cfg)
     _set_laptop_env(cfg)
     from dockitchen.server import settings_models
@@ -147,6 +213,7 @@ def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
         engine = db.init_engine(uri)
         undo.callback(engine.dispose)
         dbupgrade.upgrade(engine)
+        _audit_blocked_plugins(engine, blocked + _blocked_after_import(cfg))    # the database is up: audit them
         from dockitchen.server import drain
         if drain.clear_mark(engine):        # an upgrade ends with a restart: the drain it began is over
             LOG.warning("instance %s: cleared the drain mark left from before this start; jobs are claimed again",
@@ -389,14 +456,13 @@ def run(cfg: config_mod.ServerConfig) -> int:
     """`prepare` (C25 step 1); the owner and admins, then housekeeping once (step 2, sharing the executor's state so
     its first tick does not repeat it); `create_app` (step 3); uvicorn (step 4), which starts and stops the executor in the app's lifespan. Prints
     `ready <instance> <port>` once it listens. Exit 0 on a clean stop, 2 on a refusal, 1 when it cannot listen."""
-    import uvicorn
-
     from datetime import datetime, timezone
 
-    from dockitchen.server import gate, housekeeping, statedir
+    from dockitchen.server import diagnostics, gate, housekeeping, statedir
     if _check_only():
         # The refusals only: lock and port, nothing started.
         os.environ["DOCKITCHEN_SERVER"] = "1"
+        _set_plugins_env(cfg)
         try:
             config_mod.validate(cfg)
             gate.trusted_proxies(cfg)
@@ -427,7 +493,7 @@ def run(cfg: config_mod.ServerConfig) -> int:
             raise _Shutdown(signum)
         stop.set()
 
-    class _Server(uvicorn.Server):
+    class _Server(diagnostics.GuardedServer):       # loop_guard: a connection whose close failed never spins the loop
         def handle_exit(self, sig, frame) -> None:
             # uvicorn's own handler while it serves: the executor stops before uvicorn waits for open connections
             # (up to GRACEFUL_SHUTDOWN_S) and before the lifespan and prepare() stop it and then Postgres
@@ -455,7 +521,8 @@ def run(cfg: config_mod.ServerConfig) -> int:
         except (ValueError, statedir.AlreadyRunning, statedir.PortTaken, _NoOwner) as e:
             print(f"dockitchen serve: {e}", file=sys.stderr)
             return 2
-        server = _Server(uvicorn_config(cfg, app))
+        server = _Server(uvicorn_config(cfg, app, log_config=diagnostics.log_config()))     # timestamped lines
+        diagnostics.dump_threads_on_sigusr1()      # `kill -USR1 <pid>`: every thread's stack into serve's log
         state["starting"] = False
         if stop.is_set():
             return 0

@@ -474,7 +474,8 @@ def _add_and_publish(doc: str, publisher: str, settings: dict, pinned: str | Non
             out = {**result, "status": "done", "step": step, "path": rec.get("path"),
                    "copied": (rec.get("images_copied") or []) + (rec.get("images") or []),
                    "webp_note": rec.get("webp_note"), "overwrote": rec.get("overwrote"),
-                   **{k: rec[k] for k in ("pushed", "site_commit", "branch", "url", "note", "recovered", "draft")
+                   **{k: rec[k] for k in ("pushed", "site_commit", "branch", "url", "note", "recovered", "draft",
+                                          "service", "draft_url")
                       if k in rec}}
     return out
 
@@ -539,11 +540,21 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
     if problem:
         return _refuse(path, req, {**result, "status": "failed", "error": problem}, dry_run)
     from dockitchen import live_gate
+    if req.get("asked_by_person") is not True and live_gate.agents_live() \
+            and live_gate.is_draft(live_gate.with_default(publisher, settings)) \
+            and live_gate._over_live(doc, target, publisher, settings):
+        # an agent's draft over a live post would take it off the site: refused here, before a step is added
+        return _refuse(path, req, {**result, "status": "failed",
+                                   "error": live_gate.draft_over_live(_label(target))}, dry_run)
     if req.get("asked_by_person") is not True and not live_gate.agents_live():  # 0.6.2: a draft, or refused
         problem = live_gate.agent_problem(doc, target, _label(target), publisher, req.get("settings"), settings)
         if problem:
             return _refuse(path, req, {**result, "status": "failed", "error": problem}, dry_run)
         settings = live_gate.as_draft(settings)
+    from dockitchen import human_review      # a live publish waits for a person's yes (0.7, team server only)
+    held = human_review.problem(doc, pinned or _main_step(doc), target, publisher, settings)
+    if held:
+        return _refuse(path, req, {**result, "status": "failed", "error": held}, dry_run)
     if dry_run:
         return {**result, "status": "would-publish", "publisher": publisher, "settings": settings,
                 **({"step": pinned} if pinned else {})}
@@ -561,15 +572,14 @@ def _unapproved(publisher: str, settings: dict) -> list:
     import os
     from pathlib import Path
     from dockitchen import trust
-    from dockitchen.workspace import current
+    from dockitchen.publishers import map_entry
     if (os.environ.get(trust.ENV) or "").strip().lower() == "all":
         return []
     items = []
-    ws = current()
-    known = dict(ws.publishers) if ws is not None else {}
     try:
-        if publisher in known:
-            items = trust.destination_file_items(known[publisher])
+        path = map_entry(publisher)          # a map entry named like a built-in is never used (decision B)
+        if path is not None:
+            items = trust.destination_file_items(path)
         elif publisher == "command" and isinstance(settings.get("argv"), list) and settings["argv"] \
                 and all(isinstance(a, str) for a in settings["argv"]):
             items = [trust.command_destination_item(settings["argv"], settings)]
@@ -590,7 +600,7 @@ def _dry_check(doc: str, step: str, publisher: str, settings: dict) -> tuple[lis
     from dockitchen.engine.config import doc_paths
     from dockitchen.publishers import get_publisher
     s = dict(settings)
-    s.setdefault("doc_root", str(doc_paths(doc).root))
+    s["doc_root"] = str(doc_paths(doc).root)        # always the document's folder, whatever the settings say
     unapproved = _unapproved(publisher, s)
     if unapproved:                       # check mode: no prompt, nothing loaded or run
         return [f"Needs approval: {i.path}" for i in unapproved], None
@@ -624,6 +634,14 @@ def publish_to(doc: str, target: str, settings: dict, step: str | None = None, d
             raise SystemExit(f"no step {step} in {doc}; name one of its steps or leave it out")
     head, step = _infer_head(doc, step)
     step = step or _main_step(doc)
+    from dockitchen import human_review
+    # after a person's yes (0.7, D4): the settings it covered underneath this publish's own (`draft: false` alone
+    # keeps the yes's slug and tags); the gate then checks the merged settings still match what the yes covered
+    settings = human_review.with_accepted(doc, step, target, settings)
+    note = human_review.laptop_note(target)
+    if note:                # a laptop or the CLI: requires_acceptance is a team server's, so say it and go on
+        from dockitchen import jsonout
+        jsonout.warn(note)
     r = resolve(doc, target, settings, head=head, step=step if head else None, direct=True)
     pinned = step if step and step != "seed" else None
     result = {"file": None, "doc": doc, "target": target}
@@ -635,6 +653,10 @@ def publish_to(doc: str, target: str, settings: dict, step: str | None = None, d
                or shape_problem(doc, pinned or _main_step(doc), _destination(target)))
     if problem:
         return {**result, "status": "failed", "error": problem}
+    from dockitchen import human_review      # a live publish waits for a person's yes (0.7, team server only)
+    held = human_review.problem(doc, pinned or _main_step(doc), target, r["publisher"], r["settings"])
+    if held and dry_run:
+        return {**result, "status": "failed", "error": held}
     if dry_run:
         problems, preview = _dry_check(doc, pinned or _main_step(doc), r["publisher"], r["settings"])
         return {**result, "status": "would-publish", "publisher": r["publisher"], "settings": r["settings"],
@@ -648,6 +670,10 @@ def publish_to(doc: str, target: str, settings: dict, step: str | None = None, d
     person = _person_or_draft(doc, target, r, settings, f"Publish {doc} live to {_label(target)}?")
     from dockitchen import live_gate
     agent = None if person else live_gate.agent()
+    if held:        # asked again with the settings the gate left: an agent's publish it made a draft needs no yes
+        held = human_review.problem(doc, pinned or _main_step(doc), target, r["publisher"], r["settings"])
+        if held:
+            return {**result, "status": "failed", "error": held}
     out = _add_and_publish(doc, r["publisher"], r["settings"], pinned,
                            request_env({"asked_by_person": person, **({"asked_by_agent": agent} if agent else {})}),
                            result)
@@ -666,7 +692,8 @@ def _person_or_draft(doc: str, target: str, r: dict, asked: dict | None, questio
     why an agent may not make this publish at all."""
     from dockitchen import live_gate
     try:
-        go = live_gate.check(doc, target, _label(target), r["publisher"], asked, r["settings"], question)
+        go = live_gate.check(doc, target, _label(target), r["publisher"], asked,
+                             live_gate.with_default(r["publisher"], r["settings"]), question)
     except live_gate.Refused as e:
         raise SystemExit(str(e)) from None
     if not go:

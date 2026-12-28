@@ -1,0 +1,43 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://datakitchen.github.io/dockitchen/reference/schemas/index-entry.schema.json",
+ "title": "DocKitchen index entry",
+ "description": "One file in an index's entries/ folder: a content pack (listed by its git repo) or a code plugin (listed by its PyPI name). The index's dockitchen.index.yaml says index_version: 1.",
+ "type": "object",
+ "required": ["kind", "name", "summary", "licence", "maintainer", "contact"],
+ "properties": {
+  "kind": {"enum": ["pack", "plugin"], "description": "pack: reviewers, voices, templates (never runs). plugin: Python code installed with pip."},
+  "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$", "description": "The entry's name; the file is entries/<name>.yaml. A pack's contents are named <name>:<path>."},
+  "summary": {"type": "string", "minLength": 1, "maxLength": 200, "description": "One line: what it is for. Search reads it."},
+  "licence": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$", "description": "An SPDX licence id, such as CC-BY-4.0 or Apache-2.0."},
+  "maintainer": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$", "description": "The maintainer's git handle: who answers breakage reports."},
+  "contact": {"type": "string", "pattern": "^(https://\\S+|[^@\\s]+@[^@\\s]+\\.[^@\\s]+)$", "maxLength": 200, "description": "An email address or an https URL."},
+  "tags": {"type": "array", "maxItems": 12, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,29}$"}, "description": "Words search finds it by."},
+  "status": {"enum": ["active", "unmaintained", "withdrawn"], "description": "active (the default); unmaintained (no answer to a breakage report in 90 days: anyone may take it over by pull request); withdrawn (DocKitchen warns everyone who has it and refuses new installs)."},
+  "reason": {"type": "string", "minLength": 1, "maxLength": 500, "description": "Why it is unmaintained or withdrawn."},
+  "since": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "description": "The date the status was set."},
+  "repo": {"type": "string", "pattern": "^(https://|ssh://|git@|file:///)[^\\s]+$", "maxLength": 300, "description": "A pack's git repo (file:/// only for a folder a private index shares, never the public index: a team server trusts a file:/// repo from a private index only). People get its tagged releases: a new tag needs no index change."},
+  "samples": {
+   "type": "object",
+   "maxProperties": 12,
+   "description": "What each reviewer or voice made of DocKitchen's built-in sample text, written by `python -I -m dockitchen.packs.index_ci sample`. Shown in Browse as the author's sample.",
+   "propertyNames": {"pattern": "^(reviewers|judges|rubrics|writers)/[a-z0-9][a-z0-9-]{0,63}$"},
+   "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 1500}
+  },
+  "sample_model": {"type": "string", "maxLength": 100, "description": "The model the samples were made with."},
+  "sample_tag": {"type": "string", "maxLength": 100, "description": "The pack's tag the samples were made from."},
+  "package": {"type": "string", "pattern": "^dockitchen-[a-z0-9][a-z0-9-]{0,60}$", "description": "A plugin's PyPI name: pip install <package>."},
+  "source": {"type": "string", "pattern": "^https://[^\\s]+$", "maxLength": 300, "description": "A plugin's source repo; its PyPI attestation must point here."},
+  "plugin_kinds": {"type": "array", "minItems": 1, "items": {"enum": ["backend", "step", "destination", "image_maker", "notification"]}, "description": "The kinds of plugin the package holds."},
+  "api": {"type": "string", "maxLength": 40, "description": "The plugin API versions it supports, such as \">=1,<2\"."}
+ },
+ "allOf": [
+  {"if": {"properties": {"kind": {"const": "pack"}}},
+   "then": {"required": ["repo"], "not": {"anyOf": [{"required": ["package"]}, {"required": ["source"]}, {"required": ["plugin_kinds"]}, {"required": ["api"]}]}}},
+  {"if": {"properties": {"kind": {"const": "plugin"}}},
+   "then": {"required": ["package", "source", "plugin_kinds"], "not": {"anyOf": [{"required": ["repo"]}, {"required": ["samples"]}]}}},
+  {"if": {"properties": {"status": {"enum": ["unmaintained", "withdrawn"]}}, "required": ["status"]},
+   "then": {"required": ["reason"]}}
+ ],
+ "unevaluatedProperties": false
+}

@@ -18,7 +18,7 @@ from urllib.parse import quote
 from dockitchen import step_api
 
 MANIFEST = {
-    "name": "run-sql-examples", "api_version": 1, "kind": "step",
+    "name": "run-sql-examples", "api_version": step_api.API_VERSION, "kind": "step",
     "description": "Run each sql code block against params.database (a SQLite file in sources/) and show the result.",
     "command": ["{python}", "-m", "dockitchen.steps_bundled.run_sql_examples"],
     "files": ["run_sql_examples.py"], "timeout": 120, "reproducible": True, "_path": __file__,
@@ -76,10 +76,10 @@ def connect(path) -> sqlite3.Connection:
 def step(text: str, ctx: step_api.StepContext) -> str:
     name = ctx.params.get("database")
     if not name:
-        raise ValueError("run-sql-examples needs params.database (a file under the document's sources/)")
+        raise step_api.Refused("run-sql-examples needs params.database (a file under the document's sources/)")
     path = ctx.sources.get(str(name))
     if path is None:
-        raise ValueError(f"params.database {name!r} is not a file under the document's sources/")
+        raise step_api.Refused(f"params.database {name!r} is not a file under the document's sources/")
     max_rows = int(ctx.params.get("max_rows", 10))
     lines = text.split("\n")
     out: list[str] = []

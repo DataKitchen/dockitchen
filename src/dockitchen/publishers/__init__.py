@@ -1,7 +1,7 @@
 """Pluggable publishers (destinations): the final step of a document build.
 
-A destination implements `base.Destination` (`validate`, `preview`, `publish`). Five ship with the product: `file`,
-`command`, `webhook`, `website` and `local-site` (bundled, registered with the plugin registry). The workspace or its org pack can add more:
+A destination implements `base.Destination` (`validate`, `preview`, `publish`). Six ship with the product: `file`,
+`command`, `webhook`, `website`, `local-site` and `wordpress` (0.7 P5) (bundled, registered with the plugin registry). The workspace or its org pack can add more:
 `publishers: {name: path}` names a Python file that defines a function `name(doc, settings) -> PublishResult` (kept as
 it was; it is wrapped in `LegacyFunction`; a function `unpublish(doc, settings, record)` in the same file makes it
 one that can unpublish, 0.5.2), and a `plugins:` manifest with `kind: destination` and `module:` names a
@@ -26,7 +26,7 @@ from .base import Destination, LegacyFunction, PublishResult
 
 __all__ = ["Destination", "LegacyFunction", "PublishResult", "get_publisher", "register"]
 
-NAMES = ("file", "command", "webhook", "website", "local-site")
+NAMES = ("file", "command", "webhook", "website", "local-site", "wordpress")
 
 
 def _package_for(folder: Path) -> str:
@@ -89,19 +89,55 @@ def _from_plugin(plugin) -> Destination:
     return obj
 
 
-def get_publisher(name: str) -> Destination:
-    """The destination `name`: a function `name` in the file the `publishers:` map names for it (wrapped, so it
-    publishes as it always did), else the registry's destination of that name (a `plugins:` manifest, an entry point,
-    or a bundled one). ValueError when there is none."""
+def _builtin(name: str) -> bool:
+    """Is `name` a built-in destination? Decided without reading entry points (nothing installed is imported)."""
+    from dockitchen.plugins import registry
+    return name in NAMES or ("destination", name) in registry._bundled
+
+
+def map_entry(name: str) -> Path | None:
+    """The file the workspace's (or its org pack's) `publishers:` map names for `name`, or None: no entry, no
+    workspace, or an entry named like a built-in destination, which is never used (0.7, decision B). Every place that
+    reads the map asks here, so a built-in wins the same way when publishing, unpublishing, drafting, checking approval
+    and pushing the site."""
+    from dockitchen.workspace import current
+    s = current()
+    path = s.publishers.get(name) if s is not None else None
+    return None if path is None or _builtin(name) else Path(path)
+
+
+def map_clashes() -> list:
+    """The `publishers:` map entries named like a built-in destination (0.7, decision B): refused, as P2 refuses a
+    plugin that clashes with a built-in; the built-in is used. registry.PluginError rows for `dockitchen plugins`."""
     from dockitchen.plugins import registry
     from dockitchen.workspace import current
     s = current()
     known = dict(s.publishers) if s is not None else {}
-    if name in known:
-        mod = _load(known[name])
+    return [registry.PluginError(n, f"a built-in destination named {n} ships with DocKitchen and a built-in always "
+                                    f"wins a name clash; this publishers: entry is not used: rename it (the map key "
+                                    f"and its function) and the destination file's how:",
+                                 "destination", f"publishers:{path}")
+            for n, path in sorted(known.items()) if _builtin(n)]
+
+
+def get_publisher(name: str) -> Destination:
+    """The destination `name`: a function `name` in the file the `publishers:` map names for it (wrapped, so it
+    publishes as it always did), else the registry's destination of that name (a `plugins:` manifest, an entry point,
+    or a bundled one). A map entry named like a built-in is refused (0.7, decision B): the built-in wins, and a warning
+    says to rename the entry. ValueError when there is none."""
+    from dockitchen.plugins import registry
+    from dockitchen.workspace import current
+    s = current()
+    known = {n: p for n, p in (s.publishers if s is not None else {}).items() if map_entry(n) is not None}
+    if s is not None and name in s.publishers and name not in known:
+        why = next((e.reason for e in map_clashes() if e.name == name), "")
+        print(f"warning: publishers: {name}: {why}", file=sys.stderr)
+    path = map_entry(name)
+    if path is not None:
+        mod = _load(path)
         fn = getattr(mod, name, None)
         if not callable(fn):
-            raise ValueError(f"publisher {name}: {known[name]} defines no function {name}")
+            raise ValueError(f"publisher {name}: {path} defines no function {name}")
         return LegacyFunction(fn, name, unpublish=getattr(mod, "unpublish", None),
                               drafts=getattr(mod, "DRAFTS", False) is True)
     try:

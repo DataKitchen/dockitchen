@@ -15,8 +15,12 @@ from dockitchen.engine import ids, memo
 from dockitchen.engine.config import doc_paths
 
 ACTIONS = ["draft", "revise", "rewrite", "review", "apply-review", "edit", "python", "publish",
-           "guard", "score", "judge", "plugin", "revert"]
-SCOPES = ["title", "heading", "paragraph", "image", "subsection", "section", "document"]
+           "guard", "score", "judge", "plugin", "revert", "human-review"]
+# Steps a replay, a rebuild or a stale check never runs again: a publish, and a person's answer to a review request
+# (human_review.py, 0.7), which is that person's yes on that text only
+NO_REPLAY = ("publish", "human-review")
+SCOPES = ["title", "heading", "paragraph", "image", "subsection", "section", "document",
+          "paragraphs"]     # paragraphs: a batch edit (0.7, engine/edits.py)
 KEY_ORDER = ["id", "after", "action", "scope", "target", "persona", "model", "reviewers",
              "from_review", "run", "reproducible", "position", "publisher", "backend", "base", "against", "plugin"]
 _HEADING = (re.compile(r"h:\S+|section:[a-z0-9-]+"), "h:<slug>, h:<section>.<slug> or section:<slug> (a role)")
@@ -28,6 +32,8 @@ TARGET_FORMS = {
     "paragraph": (re.compile(r"p\d+|img:\S+\.(caption|alt)|first-paragraph"),
                   "p<n>, img:<name>.caption, img:<name>.alt or first-paragraph"),
     "image": (re.compile(r"img:\S+"), "img:<name>"),
+    "paragraphs": (re.compile(r"(?:p\d+|img:[^,\s]+)(?:,(?:p\d+|img:[^,\s]+))*"),
+                   "p<n> and img:<name> ids joined by commas (a batch edit)"),
 }
 POSITION_RE = re.compile(r"start|end|after:h:\S+")
 # Writing steps made after 0.2.8 record `placeholders: true`: only they get the image rule in their prompt and the
@@ -156,6 +162,8 @@ def validate(step: Step) -> list[str]:
         if not rx.fullmatch(step.target):
             errs.append(f"scope '{step.scope}' needs a target of the form {form}, got "
                         f"'{step.target}' (ids are the <!-- ... --> markers in current.md)")
+    if step.scope == "paragraphs" and step.action != "edit":
+        errs.append("scope 'paragraphs' is only for a batch edit (action edit)")
     if step.position is not None and not POSITION_RE.fullmatch(step.position):
         errs.append(f"position '{step.position}' is not start, end or after:h:<section id>")
     needs = {"review": ("reviewers", "at least one reviewer"),

@@ -189,6 +189,27 @@ jobs:
       - name: Run the plugin samples (fake model)
         run: uv run --extra litellm python scripts/samples.py --model fake --strict
 
+  # plugins/dockitchen-ghost (0.7 P6), a plugin shipped as its own pip package: installed with pip into the test
+  # environment (not editable, as a user gets it), then its recorded-HTTP tests and `dockitchen plugin check`. No
+  # network and no Ghost account; its Docker test stays skipped (DOCKITCHEN_E2E_DOCKER is not set).
+  plugin-ghost:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked
+      - name: pip install plugins/dockitchen-ghost
+        run: uv pip install ./plugins/dockitchen-ghost
+      - name: Its tests
+        run: uv run --no-sync pytest -q -p no:cacheprovider plugins/dockitchen-ghost/tests
+      - name: dockitchen plugin check
+        run: |
+          uv run --no-sync dockitchen plugins | grep -E "^destination ghost entry-point:dockitchen-ghost( |$)"
+          uv run --no-sync dockitchen plugin check ghost --kind destination
+
   # Replays the example workspace (DataKitchen/example-site) with this commit. When it fails, re-record the
   # example; don't loosen the check.
   example-site:

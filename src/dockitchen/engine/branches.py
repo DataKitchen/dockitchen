@@ -65,6 +65,7 @@ class Version:
     voice: Optional[str] = None
     panel: Optional[list[str]] = None
     destination: Optional[str] = None
+    body_from: Optional[str] = None     # `pack:<name>`: the body is a pack template's text (marked in the prompt)
 
 
 @dataclass
@@ -175,7 +176,7 @@ def _side_step(step: Step) -> bool:
     """A step that measures or publishes a version and does not continue it: a judge, a score, a Sapling-only review
     (a loop's measure), a publish (so the head stays on its last text and a second publish pins the same step).
     It never moves a head, so re-saving one cannot pull a pinned head."""
-    return (step.action in ("judge", "score", "publish")
+    return (step.action in ("judge", "score", "publish", "human-review")
             or (step.action == "review" and list(step.reviewers) == ["sapling"]))
 
 
@@ -327,9 +328,9 @@ def _panel(doc: str, v: Version) -> list[str]:
     return panel
 
 
-def _model_reviewers(panel: list[str]) -> int:
+def _model_reviewers(panel: list[str], doc: Optional[str] = None) -> int:
     from dockitchen.engine.personas import engine_of
-    return sum(1 for r in panel if not engine_of(r))
+    return sum(1 for r in panel if not engine_of(r, doc))
 
 
 def _own_heads(doc: str, start: str, names) -> dict:
@@ -436,7 +437,7 @@ def _version_cost(doc: str, plan: BranchPlan, v: Version) -> int:
     """Worst-case model calls of one version: its revise step plus its then."""
     th = plan.then
     if th and th["action"] == "review":
-        return 1 + _model_reviewers(v.panel) + 2              # revise, panel, meta-reviewer, apply
+        return 1 + _model_reviewers(v.panel, doc) + 2         # revise, panel, meta-reviewer, apply
     if th and th["action"] == "loop":
         from dockitchen.engine.loops import plan_loop
         return 1 + plan_loop(doc, plan.start, th["until"], th["max_rounds"], v.panel).ceiling
@@ -473,7 +474,8 @@ def _version_step(doc: str, plan: BranchPlan, v: Version, backend, tag: dict, sp
     from dockitchen.engine.cli import writer_for     # late: cli imports engine modules
     step_id = next_step_id(doc)
     st = Step(id=step_id, after=plan.start, action="revise", scope="document", model=rounds._model(doc),
-              persona=v.voice or writer_for(doc), body=v.body.strip() + "\n", extra=dict(tag),
+              persona=v.voice or writer_for(doc), body=v.body.strip() + "\n",
+              extra={**tag, **({"body_from": v.body_from} if v.body_from else {})},
               path=new_step_path(doc, step_id, f"branch-{v.name}"))
     _save(st)
     spent[0] += _run(doc, step_id, backend).calls
@@ -618,10 +620,10 @@ def _then_resume(doc: str, plan: BranchPlan, v: Version, root: str, backend, tag
         return _loop_run(doc, v, root, th["until"], th["max_rounds"], backend, tag, spent, resume=str(rec["id"]))
     review = _then_review(doc, plan, v, root)
     if review is None:
-        need(_model_reviewers(v.panel) + 2)
+        need(_model_reviewers(v.panel, doc) + 2)
         return _then_run(doc, plan, v, root, backend, tag, spent)
     if latest_run(doc, review.id) is None:
-        need(_model_reviewers(v.panel) + 2)
+        need(_model_reviewers(v.panel, doc) + 2)
         spent[0] += _run(doc, review.id, backend).calls
     ap = _apply_of(doc, review)
     if ap is not None:

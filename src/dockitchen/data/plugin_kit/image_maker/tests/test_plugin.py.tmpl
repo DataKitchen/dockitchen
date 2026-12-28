@@ -1,0 +1,14 @@
+from dockitchen.testing import contract
+
+from {{package}}.plugin import IMAGE_MAKER, NAME
+
+
+def test_contract():
+    assert contract.check_image_maker(NAME) == []
+
+
+def test_generate_writes_a_png(tmp_path):
+    out = tmp_path / "picture.png"
+    result = IMAGE_MAKER().generate("A lighthouse at dusk", None, out)
+    assert result.path == out and out.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    assert result.record["maker"] == NAME

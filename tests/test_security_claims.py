@@ -39,6 +39,7 @@ CLAIMS: dict[str, str] = {
         "tests/server/test_agent_live_publish.py::test_mcp_request_publish_goes_live_and_records_the_agent",
     "server-agents-live-switch":
         "tests/server/test_agent_live_publish.py::test_mcp_request_publish_live_is_refused_and_audited",
+    "server-human-review-hold": "tests/server/test_human_review_api.py::test_ask_hold_accept_publish",
     "code-trust-boundary": "tests/test_trust.py::test_python_step_unapproved_refused_noninteractive",
     "trust-all-override": "tests/test_trust.py::test_global_trust_all_flag",
     "trust-refuse": "tests/test_trust.py::test_refuse_mode_never_asks",
@@ -347,7 +348,10 @@ def test_secrets_never_printed(tmp_path):
     step = json.loads(must(f, env, "add", "delta", "draft", "--scope=document", "--body", "Draft it.",
                            "--json"))["step"]
     assert run("run", "delta", step, "--no-review", "--no-steps") != 0
-    assert "anthropic" in shown[-2] + shown[-1]
+    # The failure came from the anthropic backend, with the canary key, whichever extras are installed: without the
+    # `anthropic` SDK the error names it; with it, the SDK's call to ANTHROPIC_BASE_URL (the closed port) fails.
+    failed = shown[-2] + shown[-1]
+    assert "anthropic" in failed.lower() or "127.0.0.1:9 " in failed, failed
     # a failed publish: the webhook (its secret) and the notification of the failure (its URL)
     assert run("publish", json_cases.DOC, "s001", "--to", "hook") != 0
     assert any("hook" in s for s in shown[-2:])

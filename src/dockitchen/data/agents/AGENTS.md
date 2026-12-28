@@ -53,5 +53,7 @@ call `image_upload` first and run the curl command it answers, then `add_image` 
 - Ask the user before `replay`, `prune`, `publish` and `publish-queue request`. Run `replay` and `prune` without
   `--yes` first and show the plan.
 - Feedback from reviewers is applied only when the user picks the points.
+- The user installs a plugin (a pip package) into DocKitchen's own environment; `dockitchen plugins` lists them. A
+  server also needs it named in its config's `plugins: allow:`: tell the user, and never edit a server config.
 - A workspace with `git: {sync: auto}` commits and pushes each step command for you; otherwise commit
   with `dockitchen commit -m "<message>" docs/<doc>`.

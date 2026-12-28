@@ -4,93 +4,175 @@
       "kind": "backend",
       "name": "anthropic",
       "source": "bundled",
-      "api_version": 1
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
     },
     {
       "kind": "backend",
       "name": "claude-cli",
       "source": "bundled",
-      "api_version": 1
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
     },
     {
       "kind": "backend",
       "name": "codex-cli",
       "source": "bundled",
-      "api_version": 1
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
     },
     {
       "kind": "backend",
       "name": "fake",
       "source": "bundled",
-      "api_version": 1
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
     },
     {
       "kind": "backend",
       "name": "litellm",
       "source": "bundled",
-      "api_version": 1
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
     },
     {
       "kind": "destination",
       "name": "command",
       "source": "bundled",
-      "api_version": 1
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
     },
     {
       "kind": "destination",
       "name": "file",
       "source": "bundled",
-      "api_version": 1
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
     },
     {
       "kind": "destination",
       "name": "local-site",
       "source": "bundled",
-      "api_version": 1
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
     },
     {
       "kind": "destination",
       "name": "webhook",
       "source": "bundled",
-      "api_version": 1
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
     },
     {
       "kind": "destination",
       "name": "website",
       "source": "bundled",
-      "api_version": 1
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
+    },
+    {
+      "kind": "destination",
+      "name": "wordpress",
+      "source": "bundled",
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
+    },
+    {
+      "kind": "image_maker",
+      "name": "none",
+      "source": "bundled",
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
+    },
+    {
+      "kind": "notifier",
+      "name": "slack",
+      "source": "bundled",
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
+    },
+    {
+      "kind": "notifier",
+      "name": "webhook",
+      "source": "bundled",
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
     },
     {
       "kind": "step",
       "name": "hero-placeholder",
       "source": "bundled",
-      "api_version": 1
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
     },
     {
       "kind": "step",
       "name": "link-check",
       "source": "bundled",
-      "api_version": 1
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
     },
     {
       "kind": "step",
       "name": "remove-element",
       "source": "bundled",
-      "api_version": 1
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
     },
     {
       "kind": "step",
       "name": "run-sql-examples",
       "source": "bundled",
-      "api_version": 1
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
     },
     {
       "kind": "step",
       "name": "word-count",
       "source": "bundled",
-      "api_version": 1
+      "api_version": 1,
+      "api": "",
+      "allowed": true,
+      "why": "built in"
     }
   ],
   "shadowed": [],
+  "blocked": [],
   "refused": []
 }

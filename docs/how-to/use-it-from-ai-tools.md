@@ -70,18 +70,20 @@ or revokes your tokens, the tools stop at once.
 
 ## What Claude can do
 
-The server has 37 tools, listed with every argument in the [MCP tools reference](../reference/mcp-tools.md). In short:
+The server has 43 tools, listed with every argument in the [MCP tools reference](../reference/mcp-tools.md). In short:
 
 | You ask | Claude calls |
 | --- | --- |
 | what is there, what state a document is in | `list_documents`, `status`, `list_templates`, `show_template`, `workspace` |
 | start a document | `new_document`, then `draft` once you say go |
 | run a step, review, apply review points | `run_step`, `review`, `review_points`, `apply_points` |
-| change a paragraph yourself, or have comments made into changes | `edit`, `rebuild` |
+| change a paragraph (or several in one step) yourself, or have comments made into changes | `edit`, `edit_many`, `rebuild` |
 | what changed, paragraph by paragraph and why; take a change back | `diff` (`paragraphs: true`), `revert` |
 | try versions, loop until a target, rerun from a step, pick a version | `branch`, `loop`, `replay`, `pick_version` |
 | pictures | `image_upload`, `add_image`, `make_image`, `remove_image` |
 | publish, take a post off the site again | `request_publish`, `unpublish` |
+| ask for a pack to be added, updated or removed (a person approves it in the app) | `request_pack` |
+| ask a person to review a post before it goes live; what waits for you; cancel or move your request (a person accepts in the app) | `request_review`, `reviews_waiting`, `review_cancel`, `review_move` |
 | comments and claims | `comment_add`, `comment_list`, `comment_reply`, `comment_resolve`, `comment_reopen`, `claim`, `unclaim`, `claims` |
 | follow a job | `job_status`, `job_result`, `job_cancel` |
 | see the document | `open_document` |
@@ -93,6 +95,10 @@ false` in the server config or the workspace file: `request_publish` then makes 
 with `draft: true`, so the site leaves it out) that you publish live from the **Publish…** box, and a request for a live
 publish, for a destination that cannot hold a draft, or to change a live post is refused and written to the audit log,
 as is `unpublish` of a live post. See [Agents can publish live](../server/publishing.md#agents-can-publish-live).
+
+Claude never adds, updates or removes a pack: `request_pack` only asks. The request waits on the web app's
+**Packs** page (Settings, Packs), where you read its preview and approve it with one click; packs.lock records Claude
+as the one who asked and you as the one who approved. See [Add and update packs](add-and-update-packs.md).
 
 Some things are done in the web app: the **New document** page's suggestions and helpers, editing voices, reviewers
 and image styles (**Settings**), changing a document's title and notes, **Redraft from these notes**, and moving it to

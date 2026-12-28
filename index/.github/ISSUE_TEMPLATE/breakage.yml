@@ -1,0 +1,24 @@
+name: Breakage report
+description: A pack or plugin in the index doesn't work. Its maintainer has 90 days to answer.
+title: "<entry name>: "
+labels: [breakage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Start the title with the entry's name and a colon (for example `seo: the reviewer fails on DocKitchen 0.8`).
+        If the maintainer doesn't comment in 90 days, the entry is marked unmaintained and anyone may take it over.
+  - type: input
+    id: version
+    attributes:
+      label: DocKitchen version
+      description: The output of `dockitchen --version`.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command or button, what you expected, and what you got. Leave out keys and private text.
+    validations:
+      required: true

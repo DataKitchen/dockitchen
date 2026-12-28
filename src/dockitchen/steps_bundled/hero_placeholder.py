@@ -6,7 +6,7 @@ from dockitchen import step_api
 from dockitchen.engine.document import Document, Element, ImageRef
 
 MANIFEST = {
-    "name": "hero-placeholder", "api_version": 1, "kind": "step",
+    "name": "hero-placeholder", "api_version": step_api.API_VERSION, "kind": "step",
     "description": "Put an img:hero placeholder under the title (where the templates put the hero).",
     "command": ["{python}", "-m", "dockitchen.steps_bundled.hero_placeholder"],
     "files": ["hero_placeholder.py"], "timeout": 60, "reproducible": True, "_path": __file__,

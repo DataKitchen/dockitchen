@@ -1,0 +1,8 @@
+# A site whose REST API a security plugin turned off (or a url that is not a WordPress site): a web page comes back.
+- request:
+    method: POST
+    url: https://blog.example.com/wp-json/wp/v2/posts
+  response:
+    status: 200
+    headers: {Content-Type: text/html; charset=UTF-8}
+    body: "<!DOCTYPE html><html><body>Welcome</body></html>"
