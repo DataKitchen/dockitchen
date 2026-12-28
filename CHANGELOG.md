@@ -30,6 +30,17 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Docs: the install guide says that the wait for jobs on a stop is off in containers (Docker, Podman) and in units
   whose ExecStart is a shell that doesn't `exec` serve, and that `DOCKITCHEN_STOP_JOBS=1` turns it on there.
 
+- Changed: **a faster Documents listing** (0.7.1). `GET /api/documents` with a page (`?per=&page=`, what the
+  Documents page asks for) now sorts and filters on each document's cheap fields (its last change time, template and
+  whether it is published) and builds the full state, with its canvas, only for the rows on the page; a title search
+  still reads every document. The answer is the same as before, row for row (tests compare every page, per, template
+  and published filter with the whole listing). A warm listing no longer walks every document's folders on each
+  request: while the app's watcher runs, a kept state is trusted until the workspace's change stamp moves (every
+  `dockitchen` command replaces `.dockitchen/stamp/changed` when it ends, so a write from the CLI, a job's worker or
+  the MCP shows on the very next request) or the watcher sees a change (a hand edit, a `git pull`), and for at most a
+  minute. Destination files are checked against the schema once per file change, not once per published row. The
+  first page load asks for `/api/workspace` once, not twice (welcome.js and the document page share core.js's
+  answer). New perf numbers: the first page on a fresh server, and the first load's `/api/workspace` count.
 - Fixed: settling a job no longer does its telling under the executor's row lock (the 0.6.2 review: "executor.view
   settles under the global lock while alerts are sent"). A status poll or the tick that settles a job, and a cancel of
   a queued job, now only change rows under the lock; the page's event, the `job_failed`, `git_sync_failed` and

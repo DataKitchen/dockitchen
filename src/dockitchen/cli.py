@@ -206,7 +206,12 @@ def _outer_main(argv: list[str] | None) -> int:
     def resolved_main(argv: list[str]) -> int:
         if flag is not None:        # the flag wins over $DOCKITCHEN_WORKSPACE; child processes inherit it
             os.environ[workspace.ENV] = str(workspace.resolve(flag))
-        return _main(argv)
+        try:
+            return _main(argv)
+        finally:
+            if _depth == 1:         # whatever it did: readers in other processes look again (changestamp.py)
+                from dockitchen import changestamp
+                changestamp.bump_current()
     try:
         if "--trust-all" in (argv[:argv.index("--")] if "--" in argv else argv):    # sets DOCKITCHEN_TRUST=all
             from dockitchen import trust

@@ -470,8 +470,8 @@
   }
 
   // ---------- workspace label (Design call 16c): name over "branch · state" ----------
-  function workspaceLabel() {
-    workspace(true).then(function (w) {
+  function workspaceLabel(fresh) {     // the first load shares the one answer (welcome.js asks too); an event asks again
+    workspace(fresh === true).then(function (w) {
       $('#ws-name').textContent = w.name || '';
       var v = $('#app-ver'); if (v && w.version) { v.textContent = 'v' + w.version; v.parentNode.title = 'DocKitchen ' + w.version; }
       var g = w.git || {};
@@ -494,7 +494,8 @@
     wireTopBar(); wireDocbar(); linkClicks(); account.show();
     themeIcon(); jobsSlot.setCount(0);
     workspaceLabel();
-    on('docs', workspaceLabel); on('site', workspaceLabel);
+    function again() { workspaceLabel(true); }
+    on('docs', again); on('site', again);
     started = true;
     firstRoute();
   }

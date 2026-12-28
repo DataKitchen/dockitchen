@@ -5,7 +5,8 @@
 `scan()` returns a cheap signature (names, sizes, mtimes: no file contents); its first value is the baseline. When a
 later value differs (`!=`), `on_change(old, new)` returns the events to publish, each `(type, data)`. One thread
 (`start`) runs every scanner when it is due; a scanner that raises is skipped that round (one stderr line per new
-message). The thread also reaps finished job workers this process started (`jobs.reap`).
+message). The thread also reaps finished job workers this process started (`jobs.reap`). A scanner that sees a change
+first tells app/docstate.py (`docstate.changed`), whose quick cache check relies on it while the thread runs.
 """
 from __future__ import annotations
 
@@ -59,6 +60,8 @@ def tick(now: float | None = None) -> int:
         try:
             value = s.scan()
             if s.last is not _UNSET and value != s.last:
+                from dockitchen.app import docstate
+                docstate.changed()      # before any event: the refetch it causes signs its documents again
                 for kind, data in s.on_change(s.last, value) or []:
                     events.publish(kind, **data)
                     sent += 1
@@ -76,10 +79,15 @@ def start(stop: threading.Event) -> threading.Thread:
     """Run the scanners on a daemon thread until `stop` is set."""
     def loop():
         from dockitchen import jobs
-        while not stop.is_set():
-            tick()
-            jobs.reap()
-            stop.wait(TICK)
+        from dockitchen.app import docstate
+        docstate.watching(True)         # its quick check trusts this thread to see changes (docstate.py)
+        try:
+            while not stop.is_set():
+                tick()
+                jobs.reap()
+                stop.wait(TICK)
+        finally:
+            docstate.watching(False)
     t = threading.Thread(target=loop, name="dockitchen-app-watch", daemon=True)
     t.start()
     return t
