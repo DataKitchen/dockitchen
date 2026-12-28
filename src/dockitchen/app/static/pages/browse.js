@@ -44,7 +44,7 @@
       drawNotes(notes, data.indexes);
       holder.replaceChildren();
       if (!data.results.length) {
-        holder.append(DK.emptyState('Nothing found', words ? 'Try fewer or other words.' : 'The indexes list nothing yet.'));
+        holder.append(nothing(words, data));
         return;
       }
       data.results.forEach(function (r) { holder.append(card(r, data.sample_text)); });
@@ -52,6 +52,21 @@
       if (ticket !== Q.n) return;
       holder.replaceChildren(DK.emptyState('The indexes could not be searched', e.error || 'Try again.'));
     });
+  }
+
+  /* No results: say what to do next. An empty public index (as it starts) invites a first pack; an empty search
+     suggests other words. Both point at sharing a pack (the command and the guide, from the API). */
+  function nothing(words, data) {
+    var e = data.public_empty
+      ? DK.emptyState('The public index has no packs yet', 'Share yours: ')
+      : DK.emptyState('Nothing found', (words ? 'Try fewer or other words.' : 'The indexes list nothing yet.') + ' Or share a pack of your own: ');
+    var share = data.share || {};
+    if (!share.command) return e;
+    var span = e.querySelector('span');
+    var a = el('a', null, 'how to share a pack');
+    a.href = share.url; a.target = '_blank'; a.rel = 'noopener';
+    span.append(el('code', 'mono', share.command), ' (see ', a, ').');
+    return e;
   }
 
   function drawNotes(box, indexes) {

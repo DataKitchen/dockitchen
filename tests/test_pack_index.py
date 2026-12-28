@@ -236,6 +236,42 @@ def test_no_index_at_all(tmp_path, monkeypatch, capsys, gitcfg):
     assert search_main(["seo"]) == 0 and "no index to search" in capsys.readouterr().out
 
 
+def test_an_empty_public_index_says_how_to_share_a_pack(tmp_path, monkeypatch, capsys, gitcfg):
+    """0.7.1: the public index starts with no entries; search says so and points at `pack share --list`."""
+    _, bare = index_repo(tmp_path, [])
+    monkeypatch.setenv(index.PUBLIC_ENV, str(bare))
+    results, loaded = index.search("seo")
+    assert results == [] and index.public_empty(loaded)
+    assert search_main(["seo"]) == 0
+    out = capsys.readouterr().out
+    assert "nothing found for seo" in out
+    assert "The public index has no packs yet" in out and "dockitchen pack share <pack> --list" in out
+    assert index.SHARE_URL in out
+    from dockitchen import jsonout
+    assert jsonout.run(["search", "seo"], lambda argv: search_main(["seo"])) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["results"] == [] and data["public_empty"] is True
+    assert data["share"] == {"command": "dockitchen pack share <pack> --list", "url": index.SHARE_URL}
+
+
+def test_no_share_hint_when_the_public_index_has_entries(public, capsys):
+    assert search_main(["zzz"]) == 0
+    out = capsys.readouterr().out
+    assert "nothing found for zzz" in out and "has no packs yet" not in out
+    from dockitchen import jsonout
+    assert jsonout.run(["search", "zzz"], lambda argv: search_main(["zzz"])) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["public_empty"] is False and data["share"] is None
+
+
+def test_an_unreadable_public_index_is_not_called_empty(tmp_path, monkeypatch, capsys, gitcfg):
+    monkeypatch.setenv(index.PUBLIC_ENV, str(tmp_path / "nowhere" / "public.git"))
+    _, loaded = index.search("seo")
+    assert not index.public_empty(loaded)
+    search_main(["seo"])
+    assert "has no packs yet" not in capsys.readouterr().out
+
+
 def test_an_index_never_runs_hooks_or_reads_other_files(tmp_path, gitcfg, monkeypatch):
     files = index_files([dict(PACK_ENTRY, repo="https://example.com/seo.git")])
     files["scripts/evil.sh"] = "touch /tmp/never\n"

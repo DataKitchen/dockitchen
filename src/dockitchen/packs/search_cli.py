@@ -7,7 +7,8 @@
 
 One line per result: kind, name, the pack's newest release tag (an author's new tag shows here with no index change),
 the index it came from, then the summary and the command that adds it. Unmaintained and withdrawn entries are marked.
-Offline, the last copy of each index is used and a note says how old it is. Nothing is installed: `pack add` (packs)
+When the public index lists nothing yet, a second line says how to share a pack (`pack share <pack> --list`); under
+--json that is `public_empty: true` and `share: {command, url}` (null otherwise). Offline, the last copy of each index is used and a note says how old it is. Nothing is installed: `pack add` (packs)
 and `pip install` (plugins) do that, each with a person's yes. Exit 0, also when nothing matches; 1 when no index could
 be read at all.
 """
@@ -42,10 +43,14 @@ def main(argv: list[str] | None = None) -> int:
         print("no index to search: the public index is off and the workspace lists none (indexes:)")
     elif not results:
         print("nothing found" + (f" for {' '.join(a.words)}" if a.words else ""))
+    empty = index.public_empty(loaded)
+    if empty and not results:
+        print(f"The public index has no packs yet. Share yours: {index.SHARE_COMMAND} (see {index.SHARE_URL})")
     for r in results:
         print(_line(r))
     jsonout.put(words=list(a.words), kind=a.kind, results=[_record(r) for r in results],
-                indexes=[ld.record() for ld in loaded])
+                indexes=[ld.record() for ld in loaded], public_empty=empty,
+                share=index.share_hint() if empty and not results else None)
     return 1 if loaded and all(ld.error and not ld.entries for ld in loaded) else 0
 
 
