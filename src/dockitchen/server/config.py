@@ -106,6 +106,7 @@ class ServerConfig:
     welcome: bool = True        # `welcome: false` hides the Welcome screen for everyone
     plugins: tuple[str, ...] | None = None      # `plugins: allow:` as written; None: no `plugins:` key (plugins_allow)
     pack_urls: tuple[str, ...] = ()     # `packs: allow_urls:` (0.7): pack repos a team server takes from outside an index
+    pack_public_index: str | None = None    # `packs: public_index:` (0.7): "off" or the public index's mirror; None: the default
 
     @property
     def session_cookie(self) -> str:
@@ -208,6 +209,24 @@ def plugins_env(cfg: ServerConfig) -> dict[str, str]:
     return {} if value is None else {allow.ENV: value}
 
 
+def _public_index(raw: Any) -> str | None:
+    """`packs: {public_index: off | <git URL>}` (0.7): turn the public pack index off, or read a mirror of it. None
+    (no key): the default public index."""
+    if raw is None or not isinstance(raw, Mapping) or raw.get("public_index") is None:
+        return None
+    v = raw["public_index"]
+    if v is False or (isinstance(v, str) and v.strip().lower() == "off"):
+        return "off"
+    if not isinstance(v, str) or not v.strip():
+        raise ValueError("packs.public_index: off, or the git URL of a mirror of the public index")
+    from dockitchen.packs import PackError, fetch
+    try:
+        fetch.protocol(v.strip())
+    except PackError as e:
+        raise ValueError(f"packs.public_index: {e}") from None
+    return v.strip()
+
+
 def _packs(raw: Any) -> tuple[str, ...]:
     """`packs: {allow_urls: [...]}` (0.7, decision C): the pack repos a team server may add although no trusted index
     lists them. Each an https:// or SSH git URL with no user name or token in it, checked when the config loads."""
@@ -215,7 +234,7 @@ def _packs(raw: Any) -> tuple[str, ...]:
         return ()
     if not isinstance(raw, Mapping):
         raise ValueError("packs: must be a mapping, such as packs: {allow_urls: [https://git.example.com/team/pack]}")
-    unknown = set(raw) - {"allow_urls"}
+    unknown = set(raw) - {"allow_urls", "public_index"}
     if unknown:
         raise ValueError(f"packs: unknown keys {sorted(unknown)}")
     urls = raw.get("allow_urls") or []
@@ -237,10 +256,20 @@ def _packs(raw: Any) -> tuple[str, ...]:
     return tuple(out)
 
 
+PACKS_STATE = "packs"       # <state dir>/packs/: the instance's pack_fetched spool and the entries it audited
+
+
 def packs_env(cfg: ServerConfig) -> dict[str, str]:
-    """DOCKITCHEN_PACKS_ALLOW_URLS for the server and its workers (packs/pull.py require_trusted)."""
-    from dockitchen.packs import pull
-    return {pull.ALLOW_URLS_ENV: json.dumps(list(cfg.pack_urls))} if cfg.pack_urls else {}
+    """For the server and its workers: DOCKITCHEN_PACKS_ALLOW_URLS (packs/pull.py require_trusted), the config's
+    DOCKITCHEN_PUBLIC_INDEX (packs/index.py) and DOCKITCHEN_PACKS_STATE, this instance's own packs folder (the
+    `pack_fetched` spool, packs/__init__.py)."""
+    from dockitchen import packs
+    from dockitchen.packs import index, pull
+    out = {pull.ALLOW_URLS_ENV: json.dumps(list(cfg.pack_urls))} if cfg.pack_urls else {}
+    if cfg.pack_public_index is not None:
+        out[index.PUBLIC_ENV] = cfg.pack_public_index
+    out[packs.STATE_ENV] = str(Path(cfg.state_dir) / PACKS_STATE)
+    return out
 
 
 def _models(raw: Any) -> ModelSetting:
@@ -457,7 +486,7 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
         config_path=Path(path).expanduser().resolve() if path else None,
         welcome=_bool(data.get("welcome", True)),
         plugins=plugins,
-        pack_urls=_packs(data.get("packs")),
+        pack_urls=_packs(data.get("packs")), pack_public_index=_public_index(data.get("packs")),
     )
 
 

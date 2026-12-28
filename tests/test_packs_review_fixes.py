@@ -257,17 +257,17 @@ def test_lock_entry_fetch_follows_decision_c_and_is_audited(judge_ws, monkeypatc
     packs._FAILED.clear()
     got = packs.root("seo")
     assert got is not None and (got / "dockitchen.pack.yaml").is_file()
-    rows = [json.loads(f.read_text()) for f in (fetch.cache_root() / packs.AUDIT_DIR).glob("*.json")]
+    rows = [json.loads(f.read_text()) for f in (packs.state_dir() / packs.AUDIT_DIR).glob("*.json")]
     assert [(r["name"], r["commit"], r["approved_by"]) for r in rows] == [("seo", ws["entry"].commit, "Test Person")]
     assert packs.root("seo") == got                                  # cached: no second row
-    assert len(list((fetch.cache_root() / packs.AUDIT_DIR).glob("*.json"))) == 1
+    assert len(list((packs.state_dir() / packs.AUDIT_DIR).glob("*.json"))) == 1
 
 
 def test_audit_rows_reach_the_log(judge_ws, monkeypatch):
     from dockitchen.server import audit
     seen = []
     monkeypatch.setattr(audit, "record", lambda s, action, account, **f: seen.append((action, f)))
-    d = fetch.cache_root() / packs.AUDIT_DIR
+    d = packs.state_dir() / packs.AUDIT_DIR
     d.mkdir(parents=True, exist_ok=True)
     (d / "seo-x.json").write_text(json.dumps({"name": "seo", "source": "s", "tag": "v1", "commit": "c" * 40,
                                               "approved_by": "P"}))

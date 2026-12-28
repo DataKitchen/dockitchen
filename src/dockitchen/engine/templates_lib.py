@@ -387,7 +387,8 @@ def sources(name: str) -> dict:
 
 def resolve(name: str, *, parent: bool = False) -> dict:
     """The template after `extends` and merging, file paths relative to writing/templates/. `parent=True` is for a
-    template that is itself the base of another (it may live in the org pack)."""
+    template that is itself the base of another (it may live in the org pack). A pack's template keeps its qualified
+    name (`seo:seo-post`) in `name`, so a document made from it records that (source.yaml, recipe/lock.yaml)."""
     raw = raw_template(name, parent=parent)
     t = rebase(raw, name)
     parent = raw.get("extends")
@@ -402,6 +403,8 @@ def resolve(name: str, *, parent: bool = False) -> dict:
         t = merge(rebase(praw, parent), t)
         t["name"], t["version"], t["label"] = raw["name"], raw["version"], raw["label"]
         t["extends"] = parent
+    if pack:                             # what a document records: `seo:seo-post`, never a workspace template's name
+        t["name"] = f"{pack}:{raw['name']}"
     t["destinations"] = [d if isinstance(d, dict) else {"name": d} for d in t.get("destinations") or []]
     return t
 
@@ -996,7 +999,8 @@ def snapshot_at(doc: str, folder: Path):
 
 def write_snapshot(doc: str, t: dict, *, legacy: bool, adopted_after: str, mode: str) -> Path:
     """Write recipe/template/: template.yaml (resolved), files/<path> for every part, destinations.yaml (resolved
-    settings) and source.yaml (template, version, commit, a hash per part, legacy, adopted_after)."""
+    settings) and source.yaml (template, version, commit, a hash per part, legacy, adopted_after; for a pack's
+    template, `pack`: the packs.lock entry it was taken at)."""
     d = snapshot_dir(doc)
     if d.exists():
         import shutil
@@ -1022,8 +1026,20 @@ def write_snapshot(doc: str, t: dict, *, legacy: bool, adopted_after: str, mode:
            "hash_schema": HASH_SCHEMA, "legacy": legacy, "adopted_after": adopted_after, "mode": mode,
            "adopted_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
            "parts": hashes, "template_hash": sha(yaml.safe_dump(t, sort_keys=True))}
+    if (pack := _pack_split(t["name"])[0]) and (at := _pack_entry(pack)):
+        src["pack"] = at                # the packs.lock entry the template was taken at (recipe/lock.yaml packs:)
     (d / "source.yaml").write_text(yaml.safe_dump(src, sort_keys=False))
     return d
+
+
+def _pack_entry(pack: str) -> Optional[dict]:
+    """{source, tag, commit} of an installed pack (packs.lock), else None."""
+    from dockitchen import packs
+    try:
+        e = packs.installed().get(pack)
+    except packs.PackError:
+        return None
+    return {"source": e.source, "tag": e.tag, "commit": e.commit} if e is not None else None
 
 
 @dataclass

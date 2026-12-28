@@ -123,7 +123,10 @@ def app_server(ws: Path, env: dict, new_session: bool = False, welcome: bool = F
     cfg = base / "serve.yaml"
     cfg.write_text(yaml.safe_dump({"instance": "default", "port": port, "single_user": True, "state_dir": str(base / "state"),
                                    "workspace": str(ws), "models": {"backend": "fake"},
-                                   "welcome": welcome, **({"laptop": True} if laptop else {})}))
+                                   "welcome": welcome, **({"laptop": True} if laptop else {}),
+                                   # the test's public index (else off): a server takes packs: public_index from its config
+                                   "packs": {"public_index": env.get("DOCKITCHEN_PUBLIC_INDEX")
+                                             or os.environ.get("DOCKITCHEN_PUBLIC_INDEX") or "off"}}))
     if not (env.get("WRITER_FAKE_RESPONSES") or os.environ.get("WRITER_FAKE_RESPONSES")):
         (base / "responses.json").write_text("[]")      # a server runs the fake backend only where this is set
         env = {**env, "WRITER_FAKE_RESPONSES": str(base / "responses.json")}

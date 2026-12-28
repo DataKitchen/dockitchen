@@ -75,12 +75,14 @@ def boot(state_dir: Path, workspace: Path, instance: str = "default", routes=Non
          owner_user_id: str | None = None, team: bool = False, tls: tuple[Path, Path] | None = None,
          signin=None, admins: tuple[str, ...] = (), log_level: str = "warning",
          trusted_proxies: tuple[str, ...] = (), welcome: bool = False,
-         agents_live: bool = True, pack_urls: tuple[str, ...] = ()) -> tuple[dict, object]:
+         agents_live: bool = True, pack_urls: tuple[str, ...] = (),
+         pack_public_index: str | None = None) -> tuple[dict, object]:
     """Start a server (fake backend) on a free port: `server.prepare`, the owner `run()` would have made,
     `create_app`, uvicorn. Single-user on http://127.0.0.1:<port> by default; `team=True` (with `tls`, a (cert, key)
     pair) is a team server on https://127.0.0.1:<port>. `signin` is the `config.SignIn`, `admins` the `admins:` list,
     `trusted_proxies` the proxies whose X-Forwarded-* count (a test sends them itself), `agents_live` the config's
-    `publish: agents_live`, `pack_urls` its `packs: allow_urls:`.
+    `publish: agents_live`, `pack_urls` its `packs: allow_urls:`, `pack_public_index` its `packs: public_index:` (by
+    default the test's $DOCKITCHEN_PUBLIC_INDEX, else off: a test server never reaches the real index).
     Returns ({cfg, url, port, server, owner, app}, prepared); the caller stops it with `stop_uvicorn(info["server"])`
     and then `prepared.close()`."""
     from dockitchen import server as server_mod
@@ -93,7 +95,9 @@ def boot(state_dir: Path, workspace: Path, instance: str = "default", routes=Non
                        public_url=f"{'https' if team else 'http'}://127.0.0.1:{port}",
                        models=ModelSetting(backend="fake"), signin=signin or SignIn(), admins=tuple(admins),
                        trusted_proxies=tuple(trusted_proxies), welcome=welcome,
-                       publish=PublishSetting(agents_live=agents_live), pack_urls=tuple(pack_urls), **extra)
+                       publish=PublishSetting(agents_live=agents_live), pack_urls=tuple(pack_urls),
+                       pack_public_index=pack_public_index or os.environ.get("DOCKITCHEN_PUBLIC_INDEX") or "off",
+                       **extra)
     prepared = server_mod.prepare(cfg)
     try:
         from dockitchen.server import accounts, db
@@ -116,7 +120,8 @@ def serving(base: Path, workspace: Path, **kw):
     """`boot` as a context manager (no pytest fixture needed): the info dict. The environment `prepare` changes
     (DOCKITCHEN_SERVER), the port registry (DOCKITCHEN_PORTS_DIR, in `base`) and, when the caller set none, an empty
     WRITER_FAKE_RESPONSES (the fake backend needs one) are restored on exit."""
-    keep = {k: os.environ.get(k) for k in ("DOCKITCHEN_SERVER", "DOCKITCHEN_PORTS_DIR", "WRITER_FAKE_RESPONSES", "DOCKITCHEN_WORKSPACE")}
+    keep = {k: os.environ.get(k) for k in ("DOCKITCHEN_SERVER", "DOCKITCHEN_PORTS_DIR", "WRITER_FAKE_RESPONSES", "DOCKITCHEN_WORKSPACE",
+                                           "DOCKITCHEN_PUBLIC_INDEX", "DOCKITCHEN_PACKS_STATE")}
     os.environ["DOCKITCHEN_PORTS_DIR"] = str(base / "ports")
     os.environ.setdefault("DOCKITCHEN_SERVER", "1")
     if not os.environ.get("WRITER_FAKE_RESPONSES"):         # the fake backend only runs where its own mechanism is set up

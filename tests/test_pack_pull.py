@@ -333,13 +333,15 @@ def test_add_by_index_name_uses_p12_lookup_and_refuses_a_withdrawn_entry(ws, tmp
 
 def test_a_team_server_takes_packs_only_from_trusted_indexes(ws, tmp_path, capsys, monkeypatch):
     """0.7 (decision C): on a team server (not laptop mode) a pack by plain git URL is refused unless the server
-    config's packs: allow_urls: lets it through; an index name (a trusted index) works; a laptop only warns."""
-    from dockitchen.packs import index
+    config's packs: allow_urls: lets it through; an index name (a trusted index) works; a laptop only warns. These
+    repos are folders (file://), which only a private index may list (the workspace's indexes:)."""
+    from dockitchen import workspace
     from test_pack_index import PACK_ENTRY, index_repo
     listed = bare_repo(tmp_path, pack_files(), tag="v1.0.0", name="seo")
     other = bare_repo(tmp_path, pack_files(), tag="v1.0.0", name="other")
-    _, idx = index_repo(tmp_path, [dict(PACK_ENTRY, repo=listed.as_uri())])
-    monkeypatch.setenv(index.PUBLIC_ENV, str(idx))
+    _, idx = index_repo(tmp_path, [dict(PACK_ENTRY, repo=listed.as_uri())], name="team")
+    (ws / "dockitchen.workspace.yaml").write_text(f"indexes:\n  - {{name: team, url: {idx}}}\n")
+    workspace._load.cache_clear()
     monkeypatch.setenv("DOCKITCHEN_LAPTOP", "1")                  # a laptop: the warning, as before
     assert "not from an index" in " ".join(pull.preview_add(str(other)).warnings)
     monkeypatch.delenv("DOCKITCHEN_LAPTOP")

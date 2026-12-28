@@ -38,6 +38,20 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   maker or an admin. Pack file names are ASCII; a branch's `then.until` rubric is checked; a request's warnings are
   worked out again at preview. The index's weekly plugin check opens issues from a separate job, and every index
   workflow pins its actions by SHA.
+- Fixed: **packs review fixes (2)** (0.7). A document made from a pack template records its qualified name
+  (`seo:seo-post`) in source.yaml, recipe/lock.yaml and the seed's markers, so its steps' instructions are marked as
+  the pack's, `template diff` and `upgrade`, the canvas and `pack use` read the pack's template (never a workspace
+  template of the same name), and a document on a pack template alone gets a `packs:` entry in recipe/lock.yaml.
+  A packs.lock entry's commit is fetched by its id only when the repo's listing shows its tag moved or was deleted,
+  or for a commit pin, and only when one of the repo's tags or branches reaches it (a fork's commit is refused); a
+  cached commit no longer lets `pack add --ref <commit>` skip that check. `packs: public_index: off|<url>` in the
+  server config replaces `DOCKITCHEN_PUBLIC_INDEX` on a server and reaches its jobs. Each server instance keeps its
+  own `pack_fetched` spool in its state folder and audits an entry the first time it uses it. A persona added to a
+  document's pack snapshot comes from the commit its locked.yaml records, or is refused. A team server trusts a
+  `file://` pack repo only from a private index. Save as pack is hidden on a pack template's page.
+  Release checklist: pin the docs' and README's GitHub install of dockitchen-ghost to the release tag
+  (`git+https://github.com/DataKitchen/dockitchen@v0.7.0#subdirectory=plugins/dockitchen-ghost`) once the tag
+  exists, and let tests/test_readme.py accept that form.
 - New: **publish network safety** (0.7 P0). On a server, a destination's secret can be bound to one host
   (`publish.secrets: {PUBLISH_GHOST_KEY: ghost.example.com}` in the server config), and a destination that would send
   it anywhere else is refused before any job. Publishers never follow a redirect, and on a server they connect only
