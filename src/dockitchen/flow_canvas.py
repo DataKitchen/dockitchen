@@ -109,6 +109,23 @@ ACT = {"draft": "Draft", "review": "Review", "revise": "Revise", "rewrite": "Rew
 NO_MODEL = ("python", "edit", "revert")
 
 
+def review_fixer(st: dict) -> str | None:
+    """The person who made this hand edit while reviewing (0.7.1: an edit step marked `review_fix`, the review
+    panel's Fix a typo), by name from its `by:`; None for any other step. The asker sees it on the canvas."""
+    if st.get("action") != "edit" or not st.get("review_fix"):
+        return None
+    by = str(st.get("by") or "")
+    asked = re.search(r"\(for ([^<()]+?) <", by)
+    return (asked.group(1) if asked else by.split(" (for ")[0]).strip() or "the reviewer"
+
+
+def act_label(st: dict) -> str:
+    """The step's kind in words: ACT's, or "Typo fix by <name> (review)" for a reviewer's fix (0.7.1)."""
+    fixer = review_fixer(st)
+    act = st.get("action")
+    return f"Typo fix by {fixer} (review)" if fixer else ACT.get(act, act)
+
+
 def revert_text(st: dict, step_no) -> str:
     """A revert step's box: what it took back, in words (0.6.1)."""
     from dockitchen.engine.revert import ops_of
@@ -216,7 +233,7 @@ def story(steps, nodes, frames, labels: dict | None = None):
     for st in steps:
         sid, act = st["id"], st.get("action")
         no = _step_no(sid, labels)
-        label = f"{no} · {ACT.get(act, act)}"
+        label = f"{no} · {act_label(st)}"
         if act == "human-review":       # a person's answer to a review request (0.7): no text of its own
             box = by_id.get(f"{sid}-review")
             if box is not None:
@@ -461,7 +478,7 @@ def _build(docname: str, light: bool = False):
         stale = stale_from is not None
         act, model = st.get("action"), model_name(st.get("model") or cfg.get("default_model", ""))
         runtag = {"run": run.name, "runs": len(runs), "stale": stale}
-        label = f"{step_no(st['id'])} · {ACT.get(act, act)}" + (" · made with the earlier brief" if stale else "")
+        label = f"{step_no(st['id'])} · {act_label(st)}" + (" · made with the earlier brief" if stale else "")
         step_file = st["file"]
 
         if act == "human-review":       # a person's answer to a review request (0.7): a box in line, no new draft
@@ -633,10 +650,13 @@ def _build(docname: str, light: bool = False):
             code_rel = str(st.get("run") or "")
             code_file = (doc / "recipe" / code_rel) if code_rel.startswith("code/") else (actions_root() / code_rel) if code_rel else None
             batch = act == "edit" and st.get("scope") == edits.SCOPE      # a batch edit (0.7): say what it edited
+            fixer = review_fixer(st)      # 0.7.1: the reviewer's own fix, made in the review panel
             cid = node(id=f"{st['id']}-call", kind="file", x=x(col), y=base_y, h=220, **runtag,
-                       title=(Path(code_rel).name + " runs") if no_model and code_rel else "Hand edit applied",
+                       title=(Path(code_rel).name + " runs") if no_model and code_rel else
+                       f"Typo fix by {fixer}" if fixer else "Hand edit applied",
                        sub=f"{label} · no model call",
                        summary="Code, not a model" if act == "python" else
+                       f"{fixer} fixed {st.get('target')} while reviewing" if fixer else
                        ("Edited " + edits.label(edits.targets_of(st.get("target")))) if batch else "Your edit, as typed",
                        tabs=[{"label": "Code" if act == "python" else "Your edit", "text": "```\n" + read(code_file) + "\n```" if code_file else edits.readable(st["body"]) if batch else st["body"], "edit": rel(code_file) if code_file and code_file.exists() else None},
                              {"label": "Log", "text": log(run / 'call.md'), "edit": None}])
@@ -677,9 +697,12 @@ def _build(docname: str, light: bool = False):
         title = f"Accepted by {who}" if accepted else f"Changes asked for by {who}"
         note = str(ex.get("note") or "")
         summary = (f"{title} on {when}" if when else title) + ("" if accepted else f": {' '.join(note.split())[:120]}")
+        fixed = [str(f) for f in (ex.get("fixes") or [])]
+        fixes = (f" {who} fixed the text while reviewing ({', '.join(step_no(f) for f in fixed)}): the yes covers "
+                 f"the fixed version." if fixed else "")
         text = (f"{title}{' on ' + when if when else ''}, for {ex.get('to')}.\n\nThis is the version {who} read: "
                 f"a publish of exactly this text, its images, title and settings needs no other yes. A change after "
-                f"it needs a new review." if accepted else f"{title}{' on ' + when if when else ''}:\n\n{note}\n\n"
+                f"it needs a new review.{fixes}" if accepted else f"{title}{' on ' + when if when else ''}:\n\n{note}\n\n"
                 f"The note is a comment on the draft: Rebuild makes the change. Then ask for a review again.")
         rid = node(id=f"{st['id']}-review", kind="human", x=bx, y=by_, h=220, title=title,
                    sub=f"{label} · a person's answer", summary=summary, answer=ex.get("answer"), solid=True,

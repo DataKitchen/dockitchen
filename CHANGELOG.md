@@ -10,6 +10,16 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   (null when the hint doesn't show) instead of more text. The app's Settings, Packs, Browse page says the same for an
   empty index, and an empty search there suggests other words and points at sharing a pack. An index that can't be
   read is never called empty.
+- New: **human review UI follow-ups** (0.7.1). The reviewer can **Fix a typo…** in the review box: one paragraph,
+  saved as a hand edit with their name (the normal per-paragraph edit: a paragraph someone changed since is refused,
+  nothing written), and the box stays on the fixed version so Accept covers it. Only the reviewer's own fix moves the
+  version the box holds; anyone else's edit still makes Accept answer "changed since you read it", and the person who
+  asked gets 403. The canvas names the step **Typo fix by <name>** and the yes lists the fixes. **Ask for a review…**
+  is in the document's top bar next to **Publish…** on a team server (hidden elsewhere and while a request is open).
+  After an Accept the box closes and the canvas opens on the accepted draft's card. **Waiting for you** on the
+  Documents page is a table like the Documents one (post, who asked, when, destination, due, overdue in red) with an
+  empty state. New route
+  `POST /api/docs/{doc}/human-review/{id}.fix`, audit row `review_fixed`.
 
 ## 0.7.0 (2026-12-28)
 
