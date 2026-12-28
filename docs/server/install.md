@@ -196,7 +196,7 @@ and keep the extras you had. `dockitchen-ghost` is not on PyPI yet, so it comes 
 ```sh
 sudo -u dockitchen -H uv tool install --force \
   "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.7.0" \
-  --with "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost"
+  --with "git+https://github.com/DataKitchen/dockitchen@v0.7.0#subdirectory=plugins/dockitchen-ghost"
 ```
 
 With a virtualenv per instance: `uv pip install --python /opt/dockitchen/venvs/team <plugin>`. Check what the server
