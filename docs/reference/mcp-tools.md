@@ -8,9 +8,9 @@ with `--json` and answers that command's JSON object, as text and as `structured
 JSON-RPC error.
 
 Every result on a server also carries `instance` (the server's instance name) and `tool_set`, a 12-digit fingerprint
-of the tools the server lists to everyone (names and argument schemas, not descriptions). The server's MCP
-instructions name the tool set they were sent with, and `workspace` adds `tools`, the names the server offers this
-caller. A `tool_set` that differs from the instructions', or a name in `tools` the client did not list, means the
+of the tools the server lists to everyone (names and argument schemas; a tool's own description is left out, but
+its arguments' descriptions are inside the schema and count). The server's MCP instructions name the tool set they
+were sent with, and `workspace` adds `tools`, the names the server offers this caller. A `tool_set` that differs from the instructions', or a name in `tools` the client did not list, means the
 server was upgraded after the client loaded its tools: the client has to reconnect (Claude Code: `/mcp`, then
 Reconnect). A restart ends every MCP session, so a request on a session id from before answers 404 and the client has
 to initialize again, as the Streamable HTTP transport requires.

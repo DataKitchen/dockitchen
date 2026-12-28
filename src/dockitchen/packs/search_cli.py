@@ -8,7 +8,7 @@
 One line per result: kind, name, the pack's newest release tag (an author's new tag shows here with no index change),
 the index it came from, then the summary and the command that adds it. Unmaintained and withdrawn entries are marked.
 When the public index lists nothing yet, a second line says how to share a pack (`pack share <pack> --list`); under
---json that is `public_empty: true` and `share: {command, url}` (null otherwise). Offline, the last copy of each index is used and a note says how old it is. Nothing is installed: `pack add` (packs)
+--json that is `public_empty: true` (false otherwise) and `share: {command, url}` (null otherwise). Offline, the last copy of each index is used and a note says how old it is. Nothing is installed: `pack add` (packs)
 and `pip install` (plugins) do that, each with a person's yes. Exit 0, also when nothing matches; 1 when no index could
 be read at all.
 """

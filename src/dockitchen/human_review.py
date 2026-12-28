@@ -556,9 +556,14 @@ def _record(doc: str, c, answer: str, version: str, note: Optional[str]) -> str:
         extra["settings"] = asked
     if note:
         extra["note"] = note
-    fixes = [s.id for s in by.values() if s.action == "edit" and (s.extra or {}).get("review_fix") == c.id]
-    if fixes:       # 0.7.1: the hand edits made in the review panel while it waited (the canvas names them)
-        extra["fixes"] = sorted(fixes)
+    chain, s = set(), main        # the accepted version and the steps it stands on
+    while s in by and s not in chain:
+        chain.add(s)
+        s = by[s].after
+    fixes = [s.id for s in by.values() if s.id in chain and s.action == "edit"
+             and (s.extra or {}).get("review_fix") == c.id]
+    if fixes:       # 0.7.1: the hand edits made in the review panel while it waited, in the version accepted (a fix on
+        extra["fixes"] = sorted(fixes)      # a side branch is not in it); the canvas names each fix's own author
     body = (f"Accepted by {who} for {label(to)}.\n" if answer == "accepted"
             else f"Changes asked for by {who}:\n\n{note}\n")
     st = Step(id=sid, after=main, action=ACTION, model=None, body=body, extra=extra,

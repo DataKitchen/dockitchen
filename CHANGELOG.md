@@ -4,6 +4,13 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## Unreleased
 
+- Fixed: a reviewer's typo fix (the review box's **Fix a typo…**) must be one paragraph of plain text. Text that would
+  add a heading, an image or a second block is refused with 400 and nothing is written; before, it went into the post
+  as new structure under the "typo fix" label. The accepted card now names each fix's own author and lists only the
+  fixes in the version accepted, and a fix whose run stopped no longer moves the review box onto it.
+- Fixed: Settings, Packs, Browse says "The public index has no packs yet" only when no index lists anything and nothing
+  was searched for; a search that finds nothing says "Nothing found".
+
 - Fixed: settling a job no longer does its telling under the executor's row lock (the 0.6.2 review: "executor.view
   settles under the global lock while alerts are sent"). A status poll or the tick that settles a job, and a cancel of
   a queued job, now only change rows under the lock; the page's event, the `job_failed`, `git_sync_failed` and

@@ -42,6 +42,9 @@ asked can do either.
    **Save the fix**. That's a hand edit with your name on it, with no model call, checked like any other paragraph
    edit: if someone changed that paragraph since you read it, the fix is refused and nothing is written. Once it is
    saved, the box says **Your fix is saved as a hand edit** and stays on the fixed version, so you can accept it.
+   A fix is one paragraph of plain text and nothing more: a blank line, a heading (`#`), an image (`![`) or anything
+   else that would make a second block is refused, and nothing is written. To change more than a paragraph's words,
+   ask for changes.
    The canvas shows the step as **Typo fix by <your name>**, so the person who asked can see you changed the text.
 3. If anyone else changes the post while the box is open, the box says **The post changed since you opened it. Read it
    again.** (your own typo fix never does): read the new version, choose **I read the new version**, then answer. An

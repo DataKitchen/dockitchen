@@ -216,7 +216,8 @@ def fixer(cfg, session, requester, account, doc: str, cid: str, request: dict) -
                        ReviewError(403, "you asked for this review: edit the post on the canvas and Rebuild; the "
                                         "reviewer reads the new version"))
     if request.get("status") != "open":
-        raise ReviewError(409, f"{cid} on {doc} is no longer waiting for a review")
+        raise _refused(session, account, requester, doc, cid, "fix",
+                       ReviewError(409, f"{cid} on {doc} is no longer waiting for a review"))
 
 
 def _refused(session, account, requester, doc: str, cid: str, what: str, e: ReviewError) -> ReviewError:
