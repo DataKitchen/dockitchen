@@ -31,6 +31,11 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Fixed: **Slack messages from a team server** (0.7). A request or mention made in the web app or over MCP now reaches
   the workspace's `notify:` rules: the `comment` command's child gets those rules' secrets (it had none of the server's
   variables, so nothing was sent).
+- Fixed: **pack voices can be picked** (0.7). `new --voice`, `add draft --voice`, a favorite voice, MCP
+  `new_document` and `draft`, the New document page and a branch version's voice in the app take an installed pack's
+  voice (`<pack>:writers/<name>`) as well as `writers/<name>`. A picked pack voice is copied into the document's
+  snapshot when the document starts, so the draft reads it from there even after the pack is updated or removed. An
+  unknown voice is still refused, and a voice of a pack that isn't installed says so.
 - Fixed: **plugin review fixes** (0.7). `dockitchen.testing.recorded` records the real URL behind a proxy
   (`HTTPS_PROXY` or a system proxy), so destination tests and `CONTRACT_TAPE` checks pass behind one, and its mismatch
   messages mask key, token, secret and password values in JSON and form bodies. The image maker and notifier contract
