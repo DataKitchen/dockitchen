@@ -2,7 +2,7 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
-## Unreleased
+## 0.7.0 (2026-12-28)
 
 - New: **batch edits over MCP** (0.7). `edit_many` changes several paragraphs (or images) in one call: every entry is
   checked with `edit`'s per-paragraph rule, then all are written as one `edit` step (one commit, one canvas box,

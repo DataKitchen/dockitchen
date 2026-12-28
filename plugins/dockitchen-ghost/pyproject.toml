@@ -9,7 +9,7 @@ authors = [{ name = "DocKitchen contributors" }]
 keywords = ["dockitchen", "ghost", "publishing"]
 # It needs DocKitchen 0.7 (the destination base, dockitchen.publishers.service, and the recorded-HTTP helper). The
 # floor says 0.6.4 only so it installs beside DocKitchen's own unreleased tree; raise it to 0.7 when 0.7.0 ships.
-dependencies = ["dockitchen>=0.6.4"]
+dependencies = ["dockitchen>=0.7"]
 
 [project.urls]
 Source = "https://github.com/DataKitchen/dockitchen/tree/main/plugins/dockitchen-ghost"
