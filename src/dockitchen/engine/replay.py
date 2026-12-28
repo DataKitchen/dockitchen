@@ -179,6 +179,9 @@ def execute_replay(doc: str, plan: ReplayPlan, backend) -> list[Stop]:
 def retarget(doc: str, step_id: str, new_target: str) -> None:
     """Re-point a step whose target is gone at another element or section."""
     st = _load(doc, step_id)
+    if st.scope == "paragraphs":
+        raise ValueError(f"{step_id} is a batch edit of {st.target}: it cannot be re-pointed at one target; keep it "
+                         f"(keep-edit), drop it, or add a new edit")
     st.target = new_target
     save_step(st)
 
@@ -189,7 +192,21 @@ def keep_edit(doc: str, step_id: str) -> None:
     parent = latest_document(doc, st.after)
     if parent is None:
         raise RuntimeError(f"parent {st.after} has not run")
-    st.base = edit_base(parent, st.scope, st.target)
+    if st.scope == "paragraphs":        # a batch edit (0.7): every entry re-pinned, then the step's own base
+        from dockitchen.engine import edits
+        items = edits.entries(st.body)
+        known = set(parent.ids())
+        gone = [e["target"] for e in items if edits.element_key(e["target"]) not in known]
+        if gone:
+            raise ValueError(f"{step_id} is a batch edit and {', '.join(gone)} {'is' if len(gone) == 1 else 'are'} "
+                             f"gone from the document of {st.after}, so there is nothing to keep "
+                             f"{'it' if len(gone) == 1 else 'them'} on: turn the step into a revise (edit-to-revise), "
+                             f"or drop the step")
+        for e in items:
+            e["base"] = edit_base(parent, e.get("scope") or edits.scope_of(e["target"]), e["target"])
+        st.body, st.base = edits.dump(items), edits.batch_base(items)
+    else:
+        st.base = edit_base(parent, st.scope, st.target)
     save_step(st)
 
 
@@ -218,4 +235,6 @@ def edit_to_revise(doc: str, step_id: str, comments: str) -> None:
     st.action = "revise"
     st.body = comments if comments.endswith("\n") else comments + "\n"
     st.base = None
+    if st.scope == "paragraphs":        # a batch edit becomes a revise of the whole document
+        st.scope, st.target = "document", None
     save_step(st)

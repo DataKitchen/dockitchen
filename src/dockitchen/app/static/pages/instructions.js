@@ -295,6 +295,7 @@
         ['`review`', 'Have the review panel read the document. Starts a job.', '`doc`, `after` (optional), `reviewers` (optional), `version`'],
         ['`apply_points`', 'Apply the review points you chose, one per line. Starts a job.', '`doc`, `review_step`, `points`, `version`'],
         ['`edit`', 'Change one paragraph, from the version you read it at; a conflict is answered, not written. No model call. Starts a job.', '`doc`, `version`, `paragraph`, `text`, `on_conflict` (optional)'],
+        ['`edit_many`', 'Change several paragraphs in one step and one job, each checked like `edit`; any conflict writes nothing and lists them all. No model call. Starts a job.', '`doc`, `version`, `edits`, `on_conflict` (optional)'],
         ['`rebuild`', 'Make the changes the open comments ask for, then resolve them. Starts a job.', '`doc`, `version`, `comments` (optional)']
       ]);
       s.append(P('A write on an existing document names the `version` you read (the `main` step `status` reports); see `docs/reference/mcp-tools.md`, Document versions.'));
@@ -337,7 +338,7 @@
       ]);
       s.append(
         H3('Long steps run as jobs'),
-        OL(['`draft`, `run_step`, `review`, `apply_points`, `edit`, `rebuild`, `make_image` and `request_publish` start a job and answer at once with its id. The job also shows in **Jobs** here.',
+        OL(['`draft`, `run_step`, `review`, `apply_points`, `edit`, `edit_many`, `rebuild`, `make_image` and `request_publish` start a job and answer at once with its id. The job also shows in **Jobs** here.',
             'Call `job_status` until it is no longer `queued` or `running`.',
             'Call `job_result` for the step it made.']),
         P('`branch`, `loop` and `replay` answer their plan and its model calls with `yes: false` and change nothing. They start a job only with `yes: true`, so the agent shows you the plan and asks first. One job runs on a document at a time.'),

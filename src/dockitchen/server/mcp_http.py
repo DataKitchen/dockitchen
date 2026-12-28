@@ -77,7 +77,8 @@ TOOL_NOTES = (
     "comment bodies) is passed through files. A write on a document names its version (`version`: the document's "
     "`main` step from status, or from the last result): when the document has moved on it is refused, changing "
     "nothing, with \"read it again\". `edit` is checked per paragraph: `version` is the step you read the paragraph "
-    "at, and only a paragraph that changed since answers {conflict: true, ...}. Every result about a document "
+    "at, and only a paragraph that changed since answers {conflict: true, ...}; `edit_many` does the same for several "
+    "paragraphs in one step and one job. Every result about a document "
     "carries its current `version`.")
 
 

@@ -21,7 +21,7 @@ from pathlib import Path
 from dockitchen.engine import memo
 
 HERE = Path(__file__).resolve().parent     # the package: flow_canvas.html
-from dockitchen.engine import ids, store  # noqa: E402
+from dockitchen.engine import edits, ids, store  # noqa: E402
 from dockitchen.engine.config import doc_paths, docs_root, state_file_for  # noqa: E402
 from dockitchen.engine.content import find  # noqa: E402
 from dockitchen.engine.personas import writer_skill  # noqa: E402
@@ -632,10 +632,13 @@ def _build(docname: str, light: bool = False):
         elif no_model:
             code_rel = str(st.get("run") or "")
             code_file = (doc / "recipe" / code_rel) if code_rel.startswith("code/") else (actions_root() / code_rel) if code_rel else None
+            batch = act == "edit" and st.get("scope") == edits.SCOPE      # a batch edit (0.7): say what it edited
             cid = node(id=f"{st['id']}-call", kind="file", x=x(col), y=base_y, h=220, **runtag,
                        title=(Path(code_rel).name + " runs") if no_model and code_rel else "Hand edit applied",
-                       sub=f"{label} · no model call", summary="Code, not a model" if act == "python" else "Your edit, as typed",
-                       tabs=[{"label": "Code" if act == "python" else "Your edit", "text": "```\n" + read(code_file) + "\n```" if code_file else st["body"], "edit": rel(code_file) if code_file and code_file.exists() else None},
+                       sub=f"{label} · no model call",
+                       summary="Code, not a model" if act == "python" else
+                       ("Edited " + edits.label(edits.targets_of(st.get("target")))) if batch else "Your edit, as typed",
+                       tabs=[{"label": "Code" if act == "python" else "Your edit", "text": "```\n" + read(code_file) + "\n```" if code_file else edits.readable(st["body"]) if batch else st["body"], "edit": rel(code_file) if code_file and code_file.exists() else None},
                              {"label": "Log", "text": log(run / 'call.md'), "edit": None}])
         else:
             cid = node(id=f"{st['id']}-call", kind="model", x=x(col), y=base_y, h=220, title=f"{model} writes", **runtag,

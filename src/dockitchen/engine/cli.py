@@ -28,7 +28,7 @@ from dockitchen.engine.steps import (Step, delete_step, get_current, list_steps,
 from dockitchen.engine import replay as rp
 from dockitchen.engine import rounds
 from dockitchen.engine import ids as _ids
-from dockitchen.engine import current, heads, lockfile, migrate, stepcmd, store
+from dockitchen.engine import current, edits, heads, lockfile, migrate, stepcmd, store
 from dockitchen.engine.improve import plan_improve, run_improve, words_changed
 from dockitchen.engine.locks import seed_locks
 from dockitchen import jsonout
@@ -493,6 +493,23 @@ def _plugin_params(settings: dict) -> dict:
     return out
 
 
+def _pin_batch(st: Step, doc: str, after: str, args) -> None:
+    """A batch edit (0.7, engine/edits.py): the body's `edits: [{target, text}]` checked against `after`'s document,
+    each entry pinned with its scope and base; the step's target names them all."""
+    if args.target:
+        raise BadInput("a batch edit (--scope paragraphs) names its targets in the body's edits:, not --target")
+    parent = store.latest_document(doc, after)
+    if parent is None:
+        raise BadInput(f"edit: parent {after} has not run, so there is no base to pin")
+    try:
+        items = edits.pin(edits.entries(st.body), parent, edit_base)
+    except ValueError as e:
+        raise BadInput(f"edit: {e}")
+    st.body, st.target, st.base = edits.dump(items), ",".join(e["target"] for e in items), edits.batch_base(items)
+    if not args.slug:
+        st.path = new_step_path(doc, st.id, _slug(f"edit-{len(items)}-paragraphs"))
+
+
 def cmd_add(args) -> int:
     doc = args.doc
     require_template(doc)
@@ -538,7 +555,9 @@ def cmd_add(args) -> int:
         _set_writer(st, doc)
     if st.action in ("edit", "revert", "python", "publish", "plugin") and not args.model:
         st.model = None  # no model call
-    if st.action == "edit" and st.target:
+    if st.action == "edit" and st.scope == edits.SCOPE:
+        _pin_batch(st, doc, after, args)
+    elif st.action == "edit" and st.target:
         parent = store.latest_document(doc, after)
         if parent is None:
             raise BadInput(f"edit: parent {after} has not run, so there is no base to pin")
@@ -2633,7 +2652,7 @@ def _decision(fn, *a) -> int:
         fn(*a)
     except KeyError as e:
         raise BadInput(str(e).strip("'\""))
-    except RuntimeError as e:
+    except (RuntimeError, ValueError) as e:
         raise BadInput(str(e))
     return OK
 
