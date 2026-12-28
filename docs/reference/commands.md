@@ -320,7 +320,8 @@ refused. When a target is gone from the document, the replay stops with `missing
 alone refuses: `dockitchen keep-edit <doc> <step> --drop-missing` (0.7.1) drops the entries whose target is gone,
 re-pins the rest and records the dropped targets on the step (`dropped:`, and `dropped` in its `--json`); when every
 target is gone it refuses, so turn the step into a revise or drop it. Each entry's text comes back exactly as given
-(a text YAML would change, such as one with NEL, U+0085, is written double-quoted). The MCP tool `edit_many` makes this
+(a text YAML would change, such as one with NEL, U+0085, is written double-quoted), with CRLF and a lone CR made LF
+as in a single edit's body. The MCP tool `edit_many` makes this
 step, and so does the app's Rebuild when you edited two or more paragraphs (one paragraph stays a single edit).
 
 ### `dockitchen add-image`

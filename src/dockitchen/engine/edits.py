@@ -92,8 +92,8 @@ def batch_base(items: list[dict]) -> str:
 
 
 def pin(items: list[dict], parent, edit_base: Callable) -> list[dict]:
-    """The entries checked against `parent` (the document the step goes after) and pinned: each with its scope and
-    its base there. ValueError for no entries, too many, a target twice, a target of another kind, or one that is
+    """The entries checked against `parent` (the document the step goes after) and pinned: each with its scope, its
+    base there, and its text's line ends as a single edit's. ValueError for no entries, too many, a target twice, a target of another kind, or one that is
     not in the document."""
     if not items:
         raise ValueError("a batch edit needs at least one entry")
@@ -114,8 +114,15 @@ def pin(items: list[dict], parent, edit_base: Callable) -> list[dict]:
             base = edit_base(parent, scope, t)
         except (KeyError, ValueError, AttributeError):
             raise ValueError(f"{t} is not in the document") from None
-        out.append({"target": t, "scope": scope, "base": base, "text": e["text"]})
+        out.append({"target": t, "scope": scope, "base": base, "text": _lines(e["text"])})
     return out
+
+
+def _lines(text: str) -> str:
+    """An entry's text with its line ends as a single edit's body has them: that body is read from a file in text
+    mode, which turns CRLF and a lone CR into LF (0.7.1). A CR kept in the text would come back from the stored document
+    as a line break of its own on Windows."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def label(targets: list[str]) -> str:

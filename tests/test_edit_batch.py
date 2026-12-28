@@ -245,6 +245,9 @@ def test_batch_and_single_edit_give_the_same_document(drafted, tmp_path, text):
     code, out = drafted("add", DOC, "edit", "--scope", "paragraphs", "--after", "s001", "--body-file", many)
     assert code == 0, out
     batched = next(s.id for s in list_steps(DOC) if s.id not in ("s001", single))
+    # the entry holds the text as the single edit's body does (line ends included: a CR kept in it came back from the
+    # stored document as a line break of its own on Windows)
+    assert edits.entries(step(batched).body)[0]["text"].strip() == step(single).body.strip()
     r1, r2 = drafted("run", DOC, single), drafted("run", DOC, batched)
     assert r1[0] == r2[0], (r1, r2)
     if r1[0] != 0:

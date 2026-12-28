@@ -16,7 +16,8 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   (`dropped:`; `dropped` in `--json`). The stop's message names it; with every target gone it refuses.
 - Fixed: a batch edit's text now comes back exactly as given. YAML turned NEL (U+0085) into a space, so a batch and a
   single edit of the same text gave different documents; such a text is now written double-quoted. Plain text keeps
-  the usual style, so bodies written before look the same.
+  the usual style, so bodies written before look the same. A new batch entry's CRLF or lone CR becomes LF when it is
+  added, as a single edit's body does (a CR kept in it came back on Windows as a paragraph break of its own).
 
 ## 0.7.0 (2026-12-28)
 
