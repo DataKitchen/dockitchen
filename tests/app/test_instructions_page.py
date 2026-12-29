@@ -381,7 +381,7 @@ def test_security_topic_matches_security_md():
         ("Model output never runs", "Model output never runs: no text a model writes becomes a command"),
         ("There is no sandbox", "DocKitchen does not claim a sandbox"),
         ("a container that sees only the workspace", "run it in a container that sees only the workspace."),
-        ("Report a vulnerability", 'choose "Report a vulnerability". Please do not open a public issue'),
+        ("Report a vulnerability", 'choose "Report a vulnerability", or email dockitchen@datakitchen.io. Please do not open a public issue'),
     ]:
         assert page_says in topic, page_says
         assert file_says in sec, file_says

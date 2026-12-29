@@ -40,6 +40,30 @@ DocKitchen reads and writes these places, and no others:
   document, and a keychain key is never written into the environment: the `litellm` backend passes it with the one
   call, so no child process (a step, a `command` destination) inherits it. <!-- claim: keys-not-exported -->
 
+## What the AI can and cannot do
+
+The model writes and reviews text. DocKitchen, not the model, saves what it returns, as a step you can see.
+
+- **It gets no tools by default.** Through Claude Code (`claude -p`) it runs with no tools, no shell and no file
+  access, in an empty temporary folder, so no project memory, skills or MCP servers load. A design review gets
+  read-only access to the image folders it was handed. A reviewer with a `web: true` line gets web search and page
+  reading, and still no files or shell. Through Codex it runs in Codex's read-only sandbox. Through an API key
+  (Anthropic, OpenAI, Gemini) it gets text in and returns text out.
+- **It cannot run code.** Code that comes with a workspace, template or pack asks a person before it runs (see the
+  next section); the model cannot approve it.
+- **It does not choose what gets applied.** Reviewers propose points and a person picks which go into the next
+  version. A loop or replay that would apply points on its own shows its plan and its model calls first, and runs
+  only when a person says go.
+- **Every step is recorded.** Each draft, review and edit is a file and a git commit with who made it, so you can see
+  what changed, go back to any step, or revert one.
+- **Publishing live needs a person, unless you allow agents.** At a terminal you are asked again before a live
+  publish or a live takedown. An AI agent working through the MCP (such as Claude Code) can publish live only when
+  the server allows it; `publish: agents_live: false` limits agents to drafts, and every live publish by an agent is
+  recorded with the person it acted for (see "The server" below). While a human review is open, nobody publishes
+  the post live.
+- **Your text goes to the model's provider.** Each call sends what that step needs (the document, its brief and
+  template, the review prompts, and the pictures for a design review) to the provider you connect, under its terms.
+
 ## Code DocKitchen runs
 
 Code that comes with the workspace asks before it runs: a python step file (the workspace's `steps/` and `actions`
@@ -190,7 +214,10 @@ Each wheel and sdist on PyPI carries a PyPI attestation (a Sigstore signature na
 ## Report a vulnerability
 
 Use GitHub's private vulnerability reporting: on the repository `DataKitchen/dockitchen`, open the Security tab and
-choose "Report a vulnerability". Please do not open a public issue for a vulnerability. Include the version
-(`dockitchen --version`), what you did and what happened.
+choose "Report a vulnerability", or email dockitchen@datakitchen.io. Please do not open a public issue for a
+vulnerability. Include the version (`dockitchen --version`), what you did and what happened.
+
+We reply to every security report within 14 days. The first reply says we have it and what happens next; a fix can
+take longer, and we tell you when it ships. Fixed vulnerabilities are named in the [changelog](CHANGELOG.md).
 
 DocKitchen has no stability promise before 1.0, and only the latest release is supported.
