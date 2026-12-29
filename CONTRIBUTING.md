@@ -143,6 +143,11 @@ the locked runtime dependencies and `SHA256SUMS` attached. How a user checks eac
 [Verify a release](https://datakitchen.github.io/dockitchen/how-to/verify-a-release/). Running servers are upgraded with
 [Upgrade a server](https://datakitchen.github.io/dockitchen/server/upgrade/).
 
+The Ghost plugin (`plugins/dockitchen-ghost`) is released on its own: raise `version` in its `pyproject.toml`, then
+push a signed tag `ghost-v<version>`. That starts `.github/workflows/release-ghost.yml`, which checks the tag against
+the version and publishes `dockitchen-ghost` to PyPI through its own trusted publisher and the `pypi-ghost`
+environment (which takes only `ghost-v*` tags).
+
 ## License
 
 DocKitchen is licensed under the [Apache License 2.0](LICENSE). By contributing, you agree that your contribution is

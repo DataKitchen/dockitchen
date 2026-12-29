@@ -1,0 +1,53 @@
+name: release-ghost
+
+# Pushing a tag ghost-v<version> publishes the Ghost plugin, dockitchen-ghost, to PyPI: its wheel and sdist, built
+# from plugins/dockitchen-ghost, by trusted publishing (no token anywhere; the publish action signs each file and
+# PyPI keeps the attestation). Its own PyPI publisher and its own environment, pypi-ghost, which takes only
+# ghost-v* tags; DocKitchen's release (tags v*) is release.yml.
+on:
+  push:
+    tags: ["ghost-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-ghost-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false        # a release builds from nothing cached
+      - name: The tag equals ghost-v + the plugin's project.version
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("plugins/dockitchen-ghost/pyproject.toml", "rb"))["project"]["version"])')
+          if [ "$GITHUB_REF_NAME" != "ghost-v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the plugin's project.version $version (expected ghost-v$version)"
+            exit 1
+          fi
+      - run: uv build plugins/dockitchen-ghost --out-dir dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi-ghost
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
