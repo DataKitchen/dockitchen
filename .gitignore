@@ -6,3 +6,8 @@ dist/
 .pytest_cache/
 .ruff_cache/
 perf-report*.json
+
+# coverage (pytest --cov)
+.coverage
+.coverage.*
+coverage.xml

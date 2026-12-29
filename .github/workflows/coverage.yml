@@ -1,0 +1,70 @@
+# Test coverage (0.7.3): the whole suite with line and branch coverage of src/dockitchen, the `dockitchen` processes
+# the tests start included ([tool.coverage] in pyproject.toml). The totals go in the job summary and coverage.xml is
+# kept as an artifact; no coverage service, no secrets. The job fails when the total drops below FAIL_UNDER, a couple
+# of points under the measured number, so only a big drop fails it. The tests that need the example workspace (a
+# deploy key) skip here.
+name: coverage
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FAIL_UNDER: "70"
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          python-version: "3.12"
+      # The tests commit with git's implicit identity, which takes the account's full name (ci.yml does the same).
+      - name: Give the runner account a full name
+        run: sudo usermod -c "CI Runner" "$(id -un)"
+      - run: uv sync --locked
+      - name: Install the Playwright browser
+        run: uv run playwright install --with-deps chromium
+      - name: pytest with coverage
+        run: >-
+          uv run pytest -n auto -q -p no:cacheprovider --timeout=300 -rfE
+          --cov=dockitchen --cov-branch --cov-report=term --cov-report=xml:coverage.xml
+        timeout-minutes: 75
+      - name: Totals in the job summary
+        if: always() && hashFiles('coverage.xml') != ''
+        run: |
+          uv run python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import xml.etree.ElementTree as ET
+          r = ET.parse("coverage.xml").getroot()
+          lines, lines_hit = int(r.get("lines-valid")), int(r.get("lines-covered"))
+          br, br_hit = int(r.get("branches-valid")), int(r.get("branches-covered"))
+          total = 100 * (lines_hit + br_hit) / (lines + br)
+          print("## Coverage of src/dockitchen\n")
+          print("| | covered | of | % |\n|---|---:|---:|---:|")
+          print(f"| lines | {lines_hit} | {lines} | {100 * lines_hit / lines:.1f} |")
+          print(f"| branches | {br_hit} | {br} | {100 * br_hit / br:.1f} |")
+          print(f"| **total** (lines and branches) | | | **{total:.1f}** |")
+          EOF
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Fails under $FAIL_UNDER%. Per file: the coverage-xml artifact." >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep coverage.xml
+        if: always() && hashFiles('coverage.xml') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          retention-days: 30
+      - name: Fail on a big drop
+        run: uv run coverage report --fail-under="$FAIL_UNDER" > /dev/null

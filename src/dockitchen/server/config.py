@@ -156,11 +156,13 @@ def _behind_proxy(cfg: ServerConfig) -> bool:
     return bool(cfg.trusted_proxy or cfg.trusted_proxies)
 
 
-def _as_list(v: Any) -> tuple[str, ...]:
+def _as_list(v: Any, key: str = "") -> tuple[str, ...]:
     if v is None or v == "":
         return ()
     if isinstance(v, str):
         return tuple(s.strip() for s in v.split(",") if s.strip())
+    if not isinstance(v, (list, tuple)):
+        raise ValueError(f"{key or 'a list'}: expected a list or a comma-separated text, got {v!r}")
     return tuple(str(s) for s in v)
 
 
@@ -169,7 +171,10 @@ def _bool(v: Any) -> bool:
 
 
 def _path(v: Any) -> Path | None:
-    return Path(str(v)).expanduser() if v not in (None, "") else None
+    try:
+        return Path(str(v)).expanduser() if v not in (None, "") else None
+    except (RuntimeError, ValueError):        # `~name` for an account that does not exist
+        raise ValueError(f"{v!r}: no home folder for {str(v).split('/')[0]!r}") from None
 
 
 def _code_approval(v: Any) -> str:
@@ -236,7 +241,7 @@ def _packs(raw: Any) -> tuple[str, ...]:
         raise ValueError("packs: must be a mapping, such as packs: {allow_urls: [https://git.example.com/team/pack]}")
     unknown = set(raw) - {"allow_urls", "public_index"}
     if unknown:
-        raise ValueError(f"packs: unknown keys {sorted(unknown)}")
+        raise ValueError(f"packs: unknown keys {sorted(unknown, key=str)}")
     urls = raw.get("allow_urls") or []
     if isinstance(urls, str) or not isinstance(urls, (list, tuple)):
         raise ValueError("packs.allow_urls must be a list of git URLs")
@@ -279,7 +284,7 @@ def _models(raw: Any) -> ModelSetting:
     known = {f.name for f in fields(ModelSetting)}
     unknown = set(raw) - known
     if unknown:
-        raise ValueError(f"models: unknown keys {sorted(unknown)}")
+        raise ValueError(f"models: unknown keys {sorted(unknown, key=str)}")
     return ModelSetting(
         backend=raw.get("backend"), default=raw.get("default"),
         roles=dict(raw.get("roles") or {}), steps=dict(raw.get("steps") or {}),
@@ -293,7 +298,7 @@ def _signin(raw: Any) -> SignIn:
         raise ValueError("signin: must be a mapping")
     unknown = set(raw) - {f.name for f in fields(SignIn)}
     if unknown:     # a client id or secret put here is refused, never kept (they belong in the environment)
-        raise ValueError(f"signin: unknown keys {sorted(unknown)}")
+        raise ValueError(f"signin: unknown keys {sorted(unknown, key=str)}")
     domain = str(raw.get("google_domain") or "").strip().lower() or None
     return SignIn(google_domain=domain, join=_bool(raw.get("join", True)))
 
@@ -304,7 +309,7 @@ def _ci(raw: Any) -> CiSetting:
         raise ValueError("ci: must be a mapping")
     unknown = set(raw) - {f.name for f in fields(CiSetting)}
     if unknown:     # a token put here is refused, never kept (it belongs in the environment)
-        raise ValueError(f"ci: unknown keys {sorted(unknown)}")
+        raise ValueError(f"ci: unknown keys {sorted(unknown, key=str)}")
     schedule = str(raw.get("schedule", "off")).strip().lower()
     if schedule not in ("off", "daily"):
         raise ValueError(f"ci.schedule must be off or daily, not {schedule!r}")
@@ -317,7 +322,7 @@ def _publish(raw: Any) -> PublishSetting:
         raise ValueError("publish: must be a mapping")
     unknown = set(raw) - {f.name for f in fields(PublishSetting)}
     if unknown:
-        raise ValueError(f"publish: unknown keys {sorted(unknown)}")
+        raise ValueError(f"publish: unknown keys {sorted(unknown, key=str)}")
     push = raw.get("push", "off")
     if push is False or push is None:
         push = "off"
@@ -430,7 +435,10 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
     path = getattr(args, "config", None)
     data: dict[str, Any] = {}
     if path:
-        loaded = yaml.safe_load(Path(path).expanduser().read_text()) or {}
+        try:
+            loaded = yaml.safe_load(Path(path).expanduser().read_text()) or {}
+        except yaml.YAMLError as e:     # the start reports a ValueError in one line, not a traceback
+            raise ValueError(f"{path}: not valid YAML: {' '.join(str(e).split())}") from None
         if not isinstance(loaded, dict):
             raise ValueError(f"{path}: expected a mapping at the top level")
         data = loaded
@@ -456,7 +464,7 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
         caps_raw, bud_raw = data.get("caps") or {}, data.get("budgets") or {}
         caps = Caps(**{k: int(v) for k, v in caps_raw.items()})
         budgets = Budgets(**{k: (float(v) if k == "api_monthly_usd" else int(v)) for k, v in bud_raw.items()})
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError, AttributeError) as e:     # AttributeError: caps or budgets not a mapping
         raise ValueError(f"invalid configuration value: {e}") from e
     instance = str(data.get("instance", "default"))
     state_dir = _path(data.get("state_dir")) or Path.home() / ".dockitchen" / instance
@@ -464,7 +472,7 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
     host = str(data.get("host", "127.0.0.1"))
     single_user = _bool(data.get("single_user", False))
     public_url = str(data.get("public_url") or "")
-    proxies = _as_list(data.get("trusted_proxies"))
+    proxies = _as_list(data.get("trusted_proxies"), "trusted_proxies")
     proxy = data.get("trusted_proxy") or None
     if not public_url and single_user and is_loopback(host) and not proxy and not proxies:
         public_url = f"http://127.0.0.1:{port}"
@@ -478,7 +486,7 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
         single_user=single_user, public_url=public_url, database_url=data.get("database_url") or None,
         tls_cert=_path(data.get("tls_cert")), tls_key=_path(data.get("tls_key")),
         trusted_proxy=str(proxy) if proxy else None, trusted_proxies=proxies,
-        caps=caps, budgets=budgets, pause_retry_s=pause, admins=_as_list(data.get("admins")),
+        caps=caps, budgets=budgets, pause_retry_s=pause, admins=_as_list(data.get("admins"), "admins"),
         models=_models(data.get("models")), signin=_signin(data.get("signin")),
         ci=_ci(data.get("ci")), publish=_publish(data.get("publish")),
         notify=notify, registration_per_hour=reg, code_approval=_code_approval(data.get("code_approval")),

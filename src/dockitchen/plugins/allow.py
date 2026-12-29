@@ -52,7 +52,7 @@ def from_config(raw: Any) -> tuple[str, ...] | None:
         raise ValueError("plugins: must be a mapping with one key, allow: a list of plugin names")
     unknown = set(raw) - {"allow"}
     if unknown:
-        raise ValueError(f"plugins: unknown keys {sorted(unknown)}; the only key is allow")
+        raise ValueError(f"plugins: unknown keys {sorted(unknown, key=str)}; the only key is allow")
     allow = raw.get("allow")
     if allow is None:
         allow = []

@@ -42,7 +42,7 @@ ATTR = {"backend": "BACKEND", "step": "STEP", "destination": "DESTINATION", "ima
 MANIFEST_KINDS = ("step", "destination")        # the kinds a workspace's or pack's `plugins:` manifest may be
 SCHEMAS = Path(__file__).parent / "schemas"
 _RANK = {"workspace": 0, "pack": 1, "entry-point": 2, "bundled": 3}      # lower wins
-_CLAUSE = re.compile(r"^\s*(>=|<=|==|!=|>|<)?\s*(\d+)\s*$")
+_CLAUSE = re.compile(r"^\s*(>=|<=|==|!=|>|<)?\s*(\d{1,9})\s*$")    # {1,9}: int() of 4301 digits fails
 _OPS = {">=": int.__ge__, "<=": int.__le__, "==": int.__eq__, "!=": int.__ne__, ">": int.__gt__, "<": int.__lt__}
 
 
