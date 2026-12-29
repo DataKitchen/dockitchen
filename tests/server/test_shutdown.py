@@ -334,3 +334,20 @@ def test_prepared_close_stops_the_jobs_before_postgres(tmp_path, monkeypatch):
     order.reset_mock()
     p.close()
     assert "executor.stop_jobs" not in [c[0] for c in order.mock_calls]
+
+
+def test_an_inherited_invocation_id_is_not_a_unit(monkeypatch):
+    """A serve that only inherited $INVOCATION_ID (started by hand in a shell of some unit, or on a CI runner that is a
+    unit) does not read that unit's stop timeout: its parent is not systemd, so the configured wait stands."""
+    from dockitchen import server
+    from dockitchen.server import service
+    monkeypatch.setenv("INVOCATION_ID", "0f1e2d")
+    monkeypatch.setattr(service, "unit_stop_timeout", lambda: 90.0)    # the runner's unit: must not be asked
+    assert server.in_unit() is False                                     # pytest's parent is not systemd
+    assert server._unit_timeout() is None
+
+    class Ex:
+        signalled = None
+    monkeypatch.setenv("DOCKITCHEN_STOP_JOBS_S", "60")
+    wait, _ = server._stop_plan(Ex())
+    assert wait == 60

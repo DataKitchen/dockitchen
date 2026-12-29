@@ -405,6 +405,12 @@ def stops_jobs(environ=os.environ) -> bool:
     said = environ.get("DOCKITCHEN_STOP_JOBS")
     if said in ("0", "1"):
         return said == "1"
+    return in_unit(environ)
+
+
+def in_unit(environ=os.environ) -> bool:
+    """Is serve a systemd unit's own process: $INVOCATION_ID set and serve's parent systemd itself? A process that only
+    inherited $INVOCATION_ID (started by hand from a shell in some unit, or a CI runner that is a unit) is not."""
     if not environ.get("INVOCATION_ID"):
         return False
     try:
@@ -431,8 +437,8 @@ def jobs_wait(wait_s: float, *, elapsed: float, budget: float, grace: float, uni
 
 
 def _unit_timeout() -> float | None:
-    """The systemd unit's stop timeout when serve runs in one ($INVOCATION_ID), else None."""
-    if not os.environ.get("INVOCATION_ID"):
+    """The systemd unit's stop timeout when serve is a unit's own process (`in_unit`), else None."""
+    if not in_unit():
         return None
     from dockitchen.server import service
     return service.unit_stop_timeout()
@@ -449,7 +455,7 @@ def _stop_plan(executor) -> tuple[float, float]:
     unit = _unit_timeout()
     budget = stop_budget(_stop_limit(), unit)
     wait = jobs_wait(_stop_jobs_s(), elapsed=now - t0, budget=budget, grace=jobs.CANCEL_GRACE_S,
-                     unit_known=unit is not None or not os.environ.get("INVOCATION_ID"))
+                     unit_known=unit is not None or not in_unit())
     return wait, t0 + budget - KILL_SLACK_S
 
 
