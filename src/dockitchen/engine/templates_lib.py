@@ -127,8 +127,12 @@ def check_schema(value, sch: dict, path: str = "", root: Optional[dict] = None) 
                 errs.append(f"{where}: unknown key {k!r}")
             elif isinstance(sch.get("additionalProperties"), dict):
                 errs += check_schema(v, sch["additionalProperties"], f"{path}.{k}" if path else k, root)
-    if isinstance(value, list) and not sch.get("minItems", 0) <= len(value) <= sch.get("maxItems", 10 ** 9):
-        errs.append(f"{where}: {sch.get('minItems', 0)}-{sch.get('maxItems', 'any')} entries, got {len(value)}")
+    if isinstance(value, list) and len(value) < sch.get("minItems", 0):
+        errs.append(f"{where}: at least {sch['minItems']} {'entry' if sch['minItems'] == 1 else 'entries'}, "
+                    f"got {len(value)}")
+    if isinstance(value, list) and "maxItems" in sch and len(value) > sch["maxItems"]:
+        errs.append(f"{where}: at most {sch['maxItems']} {'entry' if sch['maxItems'] == 1 else 'entries'}, "
+                    f"got {len(value)}")
     if isinstance(value, list) and "items" in sch:
         for i, v in enumerate(value):
             errs += check_schema(v, sch["items"], f"{where}[{i}]", root)

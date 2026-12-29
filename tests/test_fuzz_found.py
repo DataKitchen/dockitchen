@@ -69,6 +69,10 @@ def test_plugin_api_with_a_huge_number_is_refused(tmp_path):
     ("signin: {0: x, join: true}\n", "signin: unknown keys"),
     ("trusted_proxies: false\n", "trusted_proxies: expected a list"),   # TypeError (iterating a bool)
     ("state_dir: ~no-such-account-here\n", "no home folder"),          # RuntimeError
+    ('workspace: "/srv/a\\0b"\n', "workspace: may not hold a NUL character"),   # as workspace._path refuses it
+    ('tls_cert: "/etc/a\\0b.pem"\n', "tls_cert: may not hold a NUL character"),
+    ('publish: {site_repo: "/srv/\\0site"}\n', "publish.site_repo: may not hold a NUL character"),
+    ("admins: {a: 1}\n", "admins: expected a list"),                   # a mapping is refused (0.7.2 took its keys)
     ("host: [\n", "not valid YAML"),                                    # yaml's own error, not a ValueError
 ])
 def test_server_config_refuses_with_value_error(tmp_path, text, says):
@@ -82,11 +86,31 @@ def test_server_config_refuses_with_value_error(tmp_path, text, says):
 
 def test_mcp_check_enforces_item_counts_and_value_types():
     revert = mcp_tools.TOOLS["revert"]
-    with pytest.raises(mcp_tools.ArgError, match="0-200 entries, got 201"):
+    with pytest.raises(mcp_tools.ArgError, match=r"arguments\.paragraphs: at most 200 entries, got 201"):
         mcp_tools.check(revert, {"doc": "d", "step": "s001", "paragraphs": ["p1"] * 201})
     mcp_tools.check(revert, {"doc": "d", "step": "s001", "paragraphs": ["p1"] * 200})
-    with pytest.raises(mcp_tools.ArgError, match="1-50 entries, got 0"):
+    with pytest.raises(mcp_tools.ArgError, match=r"arguments\.edits: at least 1 entry, got 0"):
         mcp_tools.check(mcp_tools.TOOLS["edit_many"], {"doc": "d", "version": "s001", "edits": []})
     with pytest.raises(mcp_tools.ArgError, match=r"settings\.note: must be a string"):
         mcp_tools.check(mcp_tools.TOOLS["request_publish"], {"doc": "d", "settings": {"note": None}})
     mcp_tools.check(mcp_tools.TOOLS["request_publish"], {"doc": "d", "settings": {"note": "hi"}})
+
+
+@pytest.mark.parametrize("name, extra", [("request_review", {"reviewer": "bea", "to": "blog"}),
+                                         ("request_publish", {})])
+def test_true_false_and_number_settings_become_text(name, extra):
+    """0.7.2 took `settings: {draft: false}` (live_gate.flag read its text): the schema's text-only values must not
+    refuse it now. true/false and numbers become their text; a null or a list is still refused."""
+    args = {"doc": "d", **extra, "settings": {"draft": False, "update": True, "weight": 3, "ratio": 0.5, "slug": "s"}}
+    mcp_tools.check(mcp_tools.TOOLS[name], args)
+    assert args["settings"] == {"draft": "false", "update": "true", "weight": "3", "ratio": "0.5", "slug": "s"}
+    for bad in (None, ["a"], {"a": "b"}):
+        with pytest.raises(mcp_tools.ArgError, match=r"settings\.note: must be a string"):
+            mcp_tools.check(mcp_tools.TOOLS[name], {"doc": "d", **extra, "settings": {"note": bad}})
+
+
+def test_request_publish_calls_carry_the_settings_as_text():
+    args = {"doc": "d", "settings": {"draft": False}}
+    mcp_tools.check(mcp_tools.TOOLS["request_publish"], args)
+    assert "--set=draft=false" in mcp_tools.TOOLS["request_publish"].calls(args)[0]
+    assert mcp_tools._publish_files(args) == {"note-draft": "false"}

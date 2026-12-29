@@ -163,8 +163,8 @@ def test_a_gone_paragraph_is_a_conflict_with_an_offer(client):
 @pytest.mark.parametrize("entries, says", [
     ([("P", "a"), ("P", "b")], "P is named twice"),
     ([("P", "a"), ("p999", "b")], "p999 is not in the document"),
-    ([(f"p{i}", "x") for i in range(1, 52)], "1-50 entries, got 51"),
-    ([], "1-50 entries, got 0"),
+    ([(f"p{i}", "x") for i in range(1, 52)], "at most 50 entries, got 51"),
+    ([], "at least 1 entry, got 0"),
     ([("h:intro", "x")], "arguments.edits[0].paragraph: only paragraphs (p3) and images (img:name)"),
     ([("P", "a"), ("t", "x")], "arguments.edits[1].paragraph: only paragraphs (p3) and images (img:name)"),
     ([("first-paragraph", "x")], "only paragraphs (p3) and images (img:name)"),

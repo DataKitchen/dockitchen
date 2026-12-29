@@ -17,18 +17,35 @@ from __future__ import annotations
 import re
 
 MAX_LENGTH = 512
+# An authorization request's `state` is at most this many bytes (UTF-8): the authorize page and its POST refuse a
+# longer one. The answer the consent page follows is the registered callback plus `code` (48 characters) or an error,
+# and the state percent-encoded (at most 3 characters a byte): MAX_ANSWER_LENGTH bounds it, and consent.html's
+# `loopback` uses the same number.
+MAX_STATE = 1024
+MAX_ANSWER_LENGTH = MAX_LENGTH + 3 * MAX_STATE + 256
 _LOOPBACK = re.compile(r"http://(?:127\.0\.0\.1|localhost|\[::1\]):([1-9][0-9]{0,4})/[!-~]*")
 _FORBIDDEN = re.compile(r"[\\#]")
 
 
-def is_loopback_redirect(uri) -> bool:
-    """True when `uri` is one of the three loopback forms above."""
-    if not isinstance(uri, str) or len(uri) > MAX_LENGTH:
+def is_loopback_redirect(uri, max_length: int = MAX_LENGTH) -> bool:
+    """True when `uri` is one of the three loopback forms above, at most `max_length` characters."""
+    if not isinstance(uri, str) or len(uri) > max_length:
         return False
     m = _LOOPBACK.fullmatch(uri)
     if m is None or _FORBIDDEN.search(uri):
         return False
     return 1 <= int(m.group(1)) <= 65535
+
+
+def is_loopback_answer(uri) -> bool:
+    """The authorize answer's redirect (the callback with its code or error and state): what consent.html follows."""
+    return is_loopback_redirect(uri, MAX_ANSWER_LENGTH)
+
+
+def state_too_long(params) -> bool:
+    """True when an authorization request's `state` is longer than MAX_STATE bytes."""
+    state = params.get("state")
+    return isinstance(state, str) and len(state.encode("utf-8", "surrogatepass")) > MAX_STATE
 
 
 def host_port(uri: str) -> str:

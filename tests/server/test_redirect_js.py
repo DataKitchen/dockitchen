@@ -59,6 +59,24 @@ def test_sign_out_follows_only_a_path_on_this_server():
 
 
 def test_consent_page_follows_only_a_loopback_callback():
-    assert _run("consent.html", "loopback", CALLBACKS) == [redirects.is_loopback_redirect(v) for v in CALLBACKS]
+    """The answer's redirect is the registered callback plus code and state: the page's limit is the server's own
+    MAX_ANSWER_LENGTH (the callback's 512 characters and a state of MAX_STATE bytes, percent-encoded)."""
+    base = "http://127.0.0.1:5/cb?code=" + "c" * 48 + "&state="
+    edge = [base + "s" * (redirects.MAX_ANSWER_LENGTH - len(base)), base + "s" * (redirects.MAX_ANSWER_LENGTH - len(base) + 1)]
+    values = CALLBACKS + edge
+    assert _run("consent.html", "loopback", values) == [redirects.is_loopback_answer(v) for v in values]
+    assert [redirects.is_loopback_answer(v) for v in edge] == [True, False]
+    longest = "http://127.0.0.1:5/" + "p" * (redirects.MAX_LENGTH - len("http://127.0.0.1:5/"))
+    assert redirects.is_loopback_redirect(longest)
+    answer = longest + "?code=" + "c" * 48 + "&state=" + "%E2%82%AC" * (redirects.MAX_STATE // 3)
+    assert redirects.is_loopback_answer(answer)      # the longest callback, with the longest state, is followed
     assert "location.assign(data.redirect)" in (STATIC / "consent.html").read_text(encoding="utf-8")
     assert "loopback(data.redirect)" in (STATIC / "consent.html").read_text(encoding="utf-8")
+
+
+def test_consent_page_says_a_refused_redirect_is_refused():
+    """A 200 answer whose redirect fails the check is not a failed sign-in with a status code: the page says it
+    refused the redirect."""
+    text = (STATIC / "consent.html").read_text(encoding="utf-8")
+    assert "a redirect this page refuses to follow" in text
+    assert "response.ok\n        ? " in text

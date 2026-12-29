@@ -153,10 +153,11 @@ Maintainers release from `main`:
    it there after the push.
 
 The tag starts `.github/workflows/release.yml`: it checks that the tag, `pyproject.toml` and both installers agree,
-builds the wheel and sdist, publishes them to PyPI through trusted publishing (no token anywhere; the publish action
-attaches a PyPI attestation to each file), and makes a GitHub release with the two installers, a CycloneDX SBOM of
-the locked runtime dependencies and `SHA256SUMS` attached, each file with a Sigstore bundle
-(`<file>.sigstore.json`). How a user checks each of these:
+builds the wheel and sdist, makes a CycloneDX SBOM of the locked runtime dependencies and `SHA256SUMS`, and signs
+every release file with Sigstore (`<file>.sigstore.json`). Only then does it publish the wheel and sdist to PyPI
+through trusted publishing (no token anywhere; the publish action attaches a PyPI attestation to each file), and make
+a GitHub release with the wheel, the sdist, the two installers, the SBOM, `SHA256SUMS` and every bundle attached. If
+signing fails, nothing is published. How a user checks each of these:
 [Verify a release](https://datakitchen.github.io/dockitchen/how-to/verify-a-release/). Running servers are upgraded with
 [Upgrade a server](https://datakitchen.github.io/dockitchen/server/upgrade/).
 
