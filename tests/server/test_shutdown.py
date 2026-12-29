@@ -351,3 +351,39 @@ def test_an_inherited_invocation_id_is_not_a_unit(monkeypatch):
     monkeypatch.setenv("DOCKITCHEN_STOP_JOBS_S", "60")
     wait, _ = server._stop_plan(Ex())
     assert wait == 60
+
+
+def test_sigterm_ends_open_mcp_streams_without_the_graceful_wait(tmp_path):
+    """0.7.2: an MCP client's open GET stream (the server-to-client SSE channel of a streamable-HTTP session) ends at
+    the start of a stop too, like the live-updates stream: before, every stop with an MCP client connected waited the
+    whole GRACEFUL_SHUTDOWN_S for it."""
+    from .mcp_helpers import Raw
+    ws = _workspace(tmp_path)
+    with serve_proc.running(tmp_path / "srv", ws, env={"WRITER_FAKE_RESPONSES": str(tmp_path / "responses.json")}) as srv:
+        raw = Raw(srv.url, srv.pat())
+        raw.initialize()
+        c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=60)
+        c.request("GET", "/mcp", headers={"Host": f"127.0.0.1:{srv.port}", **raw.headers(Accept="text/event-stream")})
+        r = c.getresponse()
+        assert r.status == 200 and r.getheader("content-type", "").startswith("text/event-stream")
+        time.sleep(1)
+        t0 = time.monotonic()
+        srv.proc.send_signal(signal.SIGTERM)
+        srv.proc.wait(timeout=60)
+        took = time.monotonic() - t0
+        c.close()
+    out = "".join(srv.output)
+    assert srv.proc.returncode == 0, out[-3000:]
+    assert "timeout graceful shutdown exceeded" not in out, out[-3000:]
+    assert took < GRACEFUL_SHUTDOWN_S - 2, took
+
+
+def test_the_stop_signal_ends_both_kinds_of_stream():
+    """serve's signal handler (end_streams) sets the live-updates stopping event and the MCP's."""
+    import threading
+    from types import SimpleNamespace
+    from dockitchen import server
+    web, mcp = threading.Event(), threading.Event()
+    server.end_streams(SimpleNamespace(state=SimpleNamespace(web=SimpleNamespace(stopping=web), mcp_stopping=mcp)))
+    assert web.is_set() and mcp.is_set()
+    server.end_streams(SimpleNamespace())       # an app without either: nothing to do

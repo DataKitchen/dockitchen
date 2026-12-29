@@ -164,10 +164,14 @@ def test_join_closes_at_20_and_alerts(served_team, sent):
     assert text == f"Pat Twenty pat20@example.org asked to join DocKitchen ({srv['cfg'].instance})"
 
 
-def test_pending_cannot_sign_in(served_team):
+def test_pending_cannot_sign_in(served_team, monkeypatch):
     """Fix round 1 ruling: a pending account's right password answers exactly as a wrong one (401 WRONG, counted by
     the backoff), so join-then-sign-in cannot tell whether an email was free. Overrides the brief's 403."""
     srv = served_team()
+    b = srv["app"].state.backoff
+    now = b.clock()
+    monkeypatch.setattr(b, "clock", lambda: now)        # a first failure waits 1 s: on a slow runner the sign-in's
+                                                        # bcrypt alone could outlast it before the check below
     with srv["client"]() as c:
         assert ask(c, srv, email="wait@example.org", username="waiter").status_code == 200
     with srv["client"]() as c:

@@ -83,11 +83,15 @@ This repo is public, so CI checks that nothing private gets in:
 
 Maintainers release from `main`:
 
-1. Set the version in `pyproject.toml` and pin the same version in `install/install.sh` and `install/install.ps1`.
-   Bump every `@vX.Y.Z` install pin in `README.md` and `docs/` (the GitHub installs of DocKitchen, the CI action and
-   `dockitchen-ghost`), and, for a new minor version, the `dockitchen>=` floor in
-   `plugins/dockitchen-ghost/pyproject.toml`. `tests/test_version_pins.py` fails until they all match.
-2. Move the `CHANGELOG.md` notes under the new version with the date.
+1. Bump the version with `uv run python scripts/bump_version.py <old> <new>` (`--dry-run` first to see the files).
+   It changes the release's own version strings only: `pyproject.toml`, `uv.lock`, `__version__`, the plugin and
+   marketplace manifests, both installers, both `SKILL.md` copies, every `@vX.Y.Z` install pin in `README.md`,
+   `docs/` and the plugin READMEs, and the version tests; it never touches a dependency specifier or prose that names
+   an older version. It also turns `## Unreleased` in `CHANGELOG.md` into `## <new> (<today>)`. Don't bump with a
+   blanket search and replace: the 0.7.1 one changed a dependency pin and a sentence. For a new minor version, raise
+   the `dockitchen>=` floor in `plugins/dockitchen-ghost/pyproject.toml` by hand. `tests/test_version_pins.py` fails
+   until they all match.
+2. Check the `CHANGELOG.md` notes under the new version.
 3. Run the end-to-end test on a real model, on a Mac or Linux machine where Claude Code is installed and signed in:
 
    ```sh
@@ -138,6 +142,11 @@ attaches a PyPI attestation to each file), and makes a GitHub release with the t
 the locked runtime dependencies and `SHA256SUMS` attached. How a user checks each of these:
 [Verify a release](https://datakitchen.github.io/dockitchen/how-to/verify-a-release/). Running servers are upgraded with
 [Upgrade a server](https://datakitchen.github.io/dockitchen/server/upgrade/).
+
+The Ghost plugin (`plugins/dockitchen-ghost`) is released on its own: raise `version` in its `pyproject.toml`, then
+push a signed tag `ghost-v<version>`. That starts `.github/workflows/release-ghost.yml`, which checks the tag against
+the version and publishes `dockitchen-ghost` to PyPI through its own trusted publisher and the `pypi-ghost`
+environment (which takes only `ghost-v*` tags).
 
 ## License
 

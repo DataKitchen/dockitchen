@@ -96,6 +96,60 @@ def default_home() -> Path:
     return Path(env).expanduser() if env else Path.home() / "DocKitchen"
 
 
+# What a start home holds (a run cut short leaves some of them), and what a desktop drops into any folder.
+_START_ENTRIES = {"workspace", ".state", "server.yaml"}
+_DESKTOP_JUNK = {".DS_Store", "Thumbs.db", "desktop.ini", ".localized"}
+_CONFIG_TMP = re.compile(r"\.server\.yaml\.\d+\.tmp")     # `_write_private`'s temporary file: a first run killed mid-write
+
+
+def _disk_name(path: Path) -> str:
+    """The folder's own name on disk: on a disk that ignores letter case (macOS, Windows) ~/DocKitchen opens
+    ~/dockitchen when that is what exists, and this says `dockitchen`."""
+    try:
+        for entry in path.parent.iterdir():
+            if entry.name.casefold() == path.name.casefold() and entry.name != path.name and entry.samefile(path):
+                return entry.name
+    except OSError:
+        pass
+    return path.name
+
+
+def _is_laptop_config(config: Path) -> bool:
+    try:
+        import yaml
+        data = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
+    except (OSError, UnicodeDecodeError, ValueError, yaml.YAMLError):     # a YAMLError is not a ValueError
+        return False
+    return isinstance(data, dict) and data.get("instance") == INSTANCE and data.get("laptop") is True
+
+
+def home_problem(home: Path) -> str | None:
+    """Why `home` is not a folder for `dockitchen start` to make or use, or None. A start home is one that does not
+    exist yet, is empty, holds only what a first run cut short makes (workspace/, .state/, a half-written
+    .server.yaml.<pid>.tmp), or has start's own server.yaml. Anything else (a server install such as ~/dockitchen/personal, someone's files) is never mixed into
+    (0.7.2: on macOS ~/DocKitchen and a server's ~/dockitchen are one folder)."""
+    if not home.exists():
+        return None
+    if not home.is_dir():
+        return f"{home} is a file, not a folder."
+    config = home / "server.yaml"
+    if config.is_file() and _is_laptop_config(config):
+        return None
+    try:
+        others = sorted(p.name for p in home.iterdir() if p.name not in _DESKTOP_JUNK)
+    except OSError as e:
+        return f"{home} cannot be read: {e.strerror or e}."
+    if not config.exists() and all(n in _START_ENTRIES or _CONFIG_TMP.fullmatch(n) for n in others):
+        return None
+    disk = _disk_name(home)
+    same = (f" It is the same folder as {home.parent / disk} (this disk ignores letter case)." if disk != home.name
+            else "")
+    if config.exists():         # not start's, or not readable as its config
+        return f"{home} is not a dockitchen start folder: the server.yaml there is not a dockitchen start config.{same}"
+    found = ", ".join(others[:5]) + (", ..." if len(others) > 5 else "")
+    return f"{home} is not a dockitchen start folder: it already holds {found}.{same}"
+
+
 def state_dir_for(home: Path) -> Path:
     """`<home>/.state`; on Windows `%LOCALAPPDATA%\\DocKitchen\\state-<12 hex of the home's path>`, inside the user
     profile whatever folder `--home` names (no 0600 there: the profile's ACL protects secrets.env)."""
@@ -507,6 +561,12 @@ def main(argv: list[str]) -> int:
         print(problem, file=sys.stderr)
         return 2
     home = (Path(args.home).expanduser() if args.home else default_home()).resolve()
+    problem = home_problem(home)
+    if problem:
+        print(f"{problem} DocKitchen does not mix its files into it. Pick another folder: "
+              f"dockitchen start --home {home.parent / 'DocKitchen-laptop'} (or set DOCKITCHEN_HOME to it).",
+              file=sys.stderr)
+        return 2
     state = state_dir_for(home)
     config = home / "server.yaml"
     try:

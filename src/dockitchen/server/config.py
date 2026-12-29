@@ -558,6 +558,19 @@ def _branch_ok(name: str) -> bool:
     return p.returncode == 0 and p.stdout.strip() == name
 
 
+def _owner_uid(path: Path) -> int:
+    return path.stat().st_uid
+
+
+def _account(uid: int, bare: bool = False) -> str:
+    """The account name of `uid`; `uid N` (bare: N) when it has none."""
+    try:
+        import pwd
+        return pwd.getpwuid(uid).pw_name
+    except (ImportError, KeyError):
+        return str(uid) if bare else f"uid {uid}"
+
+
 def validate_publish(cfg: ServerConfig) -> None:
     """`publish.push` needs `publish.site_repo`, and that folder must be the top of a git clone (not a folder inside
     another repo, such as the workspace)."""
@@ -569,10 +582,34 @@ def validate_publish(cfg: ServerConfig) -> None:
     import subprocess
     from dockitchen import portable
     repo = pub.site_repo.expanduser()
-    p = subprocess.run([portable.exe("git"), "-C", str(repo), "rev-parse", "--show-toplevel"],
-                       capture_output=True, text=True) if repo.is_dir() else None
-    if p is None or p.returncode != 0 or not p.stdout.strip():
-        raise ValueError(f"publish.site_repo {repo} is not a git clone: clone the website repo there first")
+    if not repo.is_dir():
+        raise ValueError(f"publish.site_repo {repo} is not a git clone: there is no such folder; clone the website "
+                         "repo there first")
+    # 0.7.2: `sudo dockitchen serve service install` reads a clone that belongs to the service account, and git's
+    # safe.directory check ("dubious ownership") then refuses even this read-only question. Root trusts the configured
+    # folder for this one command only (a -c setting changes nothing on disk). Anyone else (serve, `serve check` as
+    # the service account) is the account whose git publishes: a clone it does not own is refused here, not at the
+    # first publish (0.7.2 server/CLI review).
+    trust: list[str] = []
+    euid = os.geteuid() if hasattr(os, "geteuid") else None     # Windows has no owners to check
+    if euid == 0:
+        trust = [a for d in dict.fromkeys((str(repo), str(repo.resolve()))) for a in ("-c", f"safe.directory={d}")]
+    elif euid is not None:
+        try:
+            owner = _owner_uid(repo)
+        except OSError:
+            owner = euid
+        if owner != euid:
+            raise ValueError(f"publish.site_repo {repo} belongs to {_account(owner)}, not to {_account(euid)}, which "
+                             f"runs the server: git would refuse it (\"dubious ownership\") at the first publish. "
+                             f"Fix: chown -R {_account(euid, bare=True)}: {repo}")
+    p = subprocess.run([portable.exe("git"), *trust, "-C", str(repo), "rev-parse", "--show-toplevel"],
+                       capture_output=True, text=True)
+    if p.returncode != 0 or not p.stdout.strip():
+        said = " ".join(p.stderr.split())[:300] or f"exit {p.returncode}"
+        raise ValueError(f"publish.site_repo {repo} is not a git clone (git says: {said}). Clone the website repo "
+                         f"there, or check it as the account that owns it: "
+                         f"sudo -u <that account> -H git -C {repo} rev-parse --show-toplevel")
     if Path(p.stdout.strip()).resolve() != repo.resolve():
         raise ValueError(f"publish.site_repo {repo} is a folder inside the git repo at {p.stdout.strip()}, not a clone "
                          f"of its own: clone the website repo there")

@@ -2,6 +2,46 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## 0.7.2 (2026-12-29)
+
+- Fixed: `sudo dockitchen serve service install` no longer refuses a `publish.site_repo` that belongs to the service
+  account as "not a git clone" (git's `safe.directory` check refused root's read-only check). When the check does
+  fail, the message carries git's own reason. A system unit now lists `publish.site_repo` in `ReadWritePaths`, so a
+  website publish can commit into the clone under `ProtectSystem=strict`, and the installer warns, with the `chown`
+  to run, when the clone belongs to another account than the one the server runs as. `dockitchen serve` and
+  `serve check` refuse such a clone at start, naming its owner and the `chown -R <account>: <clone>` that fixes it,
+  instead of failing the first publish with "dubious ownership". `/` or a top-level system folder (`/etc`, `/usr`,
+  `/var`, `/opt` ...) is refused as `publish.site_repo` for a system unit.
+- Fixed: `dockitchen start` no longer mixes its files into a home folder that holds something else. On macOS
+  `~/DocKitchen` is the same folder as a server's `~/dockitchen` (say `~/dockitchen/personal`); start now refuses such
+  a folder, names it (and the other-cased folder it really is), and says how to pick another (`--home` or
+  `DOCKITCHEN_HOME`). An empty folder, a first run cut short (even mid-write of `server.yaml`) and an existing start
+  home work as before; a `server.yaml` that is not start's says so.
+- Added: `scripts/bump_version.py OLD NEW [--dry-run]` bumps a release's own version strings (and turns
+  `## Unreleased` into the dated release heading), never a dependency specifier or prose that names an older version.
+  CONTRIBUTING.md's release steps use it.
+- Fixed: a job's cleanup after its worker was lost or paused (dropping the steps it left half done, which waits for a
+  git push in progress) no longer runs while the server holds its job table lock, so submits, cancels and status polls
+  no longer stall behind a push. A ci run's start waits for the git lock only a short while, and not under that lock.
+  A cancel that lands while that cleanup runs is taken (it was refused with "job has finished" and the job ran again).
+- Fixed: a ci run started right as the previous one finished no longer regenerates the commits that run already
+  covered (extra model calls): the start now reads where the last run ended under the job table lock.
+- Fixed: a server stop no longer waits the full graceful wait for an MCP client's open stream: open MCP streams end
+  as soon as the stop begins, like the web app's live updates.
+- Fixed: an image upload just over its 10 MB limit gets its 413 ("the request body is too large") on every client.
+  Before, the server read an oversized body before answering only when it was under 8 MB in all, which no oversized
+  upload ever is, so a client still sending (often on macOS) saw "connection reset by peer" instead. The server now
+  reads up to 8 MB past the path's own limit (and at most 5 seconds) before its 413.
+- Changed: the whole Documents listing (`GET /api/documents` without `?per=`) keeps each published row's Unpublish
+  choices until the document, a destination or the workspace's settings change, instead of reading every destination
+  file again on each request (200 documents, warm: 0.15 s to 0.05 s).
+- Fixed: the Jobs panel kept a queued job's "Queued" for only a second: its countdown then said "Running" though
+  the job had not started. Its progress bar and the document bar now say "Queued" too.
+- Fixed: a live refresh of the document canvas (a job ending, a teammate's change) took keyboard focus off the box that
+  had it, so Enter pressed just after opened nothing. The redrawn box keeps the focus.
+- Fixed: on the "Your notes changed" bar, Redraft turned on, and "<name> is working on this document." disappeared,
+  for a moment after each live refresh, until the claims answer came back. The redrawn bar starts from the last answer.
+
 ## 0.7.1 (2026-12-28)
 
 - Fixed: a reviewer's typo fix (the review box's **Fix a typo…**) must be one paragraph of plain text. Text that would

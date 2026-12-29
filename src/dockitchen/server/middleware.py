@@ -109,12 +109,14 @@ def _state(scope: Scope) -> dict:
     return scope.setdefault("state", {})
 
 
-DRAIN_MAX = 8 * 1024 * 1024     # bytes of an oversized body read and thrown away before the 413 is sent
+DRAIN_MAX = 8 * 1024 * 1024     # bytes past the path's limit an oversized body may have and still be read (and thrown
+                                # away) before the 413 is sent (0.7.2: past the limit, not in all: an image upload's
+                                # limit is 10 MB, so a cap of 8 MB in all never drained one and macOS clients saw a reset)
 DRAIN_SECONDS = 5.0             # the most time that reading may take
 
 
-async def _drain(receive: Receive) -> None:
-    """Read (and discard) what the client is still sending, up to `DRAIN_MAX` bytes and `DRAIN_SECONDS`.
+async def _drain(receive: Receive, cap: int) -> None:
+    """Read (and discard) what the client is still sending, up to `cap` bytes (`drain_cap`) and `DRAIN_SECONDS`.
 
     The 413 closes the connection. A server that closes a socket holding unread request bytes makes the kernel answer
     with a reset, and a client still writing its body then sees "connection reset" instead of the 413. Reading the
@@ -123,7 +125,7 @@ async def _drain(receive: Receive) -> None:
 
     async def read() -> None:
         nonlocal seen
-        while seen <= DRAIN_MAX:
+        while seen <= cap:
             message = await receive()
             if message["type"] != "http.request":
                 return
@@ -140,25 +142,31 @@ async def _drain(receive: Receive) -> None:
 _413_BODY = b'{"error":"the request body is too large"}'
 
 
-def _worth_draining(headers) -> bool:
+def drain_cap(limit: int) -> int:
+    """The most bytes of an oversized body read before its 413: the path's limit plus `DRAIN_MAX`."""
+    return limit + DRAIN_MAX
+
+
+def _worth_draining(headers, cap: int) -> bool:
     """Draining helps only a client that is already sending. `Expect: 100-continue` waits for permission first (the
-    first read would grant it and invite the body), and a Content-Length past `DRAIN_MAX` cannot be read in full, so the
+    first read would grant it and invite the body), and a Content-Length past `cap` cannot be read in full, so the
     reset would come anyway: both get the 413 at once."""
     for k, v in headers:
         if k == b"expect" and v.strip().lower() == b"100-continue":
             return False
         if k == b"content-length":
             try:
-                if int(v) > DRAIN_MAX:
+                if int(v) > cap:
                     return False
             except ValueError:
                 pass
     return True
 
 
-async def _send_413(scope: Scope, receive: Receive, send: Send) -> None:
-    if _worth_draining(scope.get("headers", [])):
-        await _drain(receive)
+async def _send_413(scope: Scope, receive: Receive, send: Send, limit: int) -> None:
+    cap = drain_cap(limit)
+    if _worth_draining(scope.get("headers", []), cap):
+        await _drain(receive, cap)
     # BodyLimit sits outside SecurityHeaders, so its one response carries the headers itself.
     headers = [(b"content-type", b"application/json"), (b"content-length", str(len(_413_BODY)).encode()),
                (b"connection", b"close"),
@@ -188,7 +196,7 @@ class BodyLimit:
                 except ValueError:
                     too_big = False
                 if too_big:
-                    await _send_413(scope, receive, send)
+                    await _send_413(scope, receive, send, limit)
                     return
 
         received = 0

@@ -33,6 +33,12 @@ The first time, it makes a home folder: `--home`, else `$DOCKITCHEN_HOME`, else 
 - `server.yaml` (mode 0600): a `laptop: true` server for one person on `127.0.0.1`, `code_approval: ask`, and a
   $10 monthly API budget.
 
+It never mixes its files into a folder that already holds something else: a home folder with other files and no
+`server.yaml` of its own, or with a server's configuration, is refused (exit 2) with the folder's name, and nothing is
+written. On macOS and Windows `~/DocKitchen` and `~/dockitchen` are the same folder, so a computer that also runs a
+server from `~/dockitchen` (say `~/dockitchen/personal`) needs another home: `dockitchen start --home
+~/DocKitchen-laptop`, or set `DOCKITCHEN_HOME`.
+
 Every time, it starts `dockitchen serve --config server.yaml`, waits until it answers, and prints:
 
 ```
@@ -1367,7 +1373,7 @@ DocKitchen supports Windows with Python 3.11 or later. The GitHub Action, `docki
 `type: file` template inputs and a server's background jobs are not yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
 macOS and Linux), and a write of `job.json` can meet a sharing violation while another process reads it (it is
 retried for half a second). Install it as on any system
-(`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.7.1`); `git` must be on `PATH`, as must `gh` or `glab` for the
+(`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.7.2`); `git` must be on `PATH`, as must `gh` or `glab` for the
 commands that use them.
 
 - The `dockitchen` command works with no setting of yours: on Windows, when Python is not in UTF-8 mode, it runs itself

@@ -52,13 +52,13 @@ admin hears about it. The server pushes the waiting commits again before its nex
 Install one release, pinned, as the service account:
 
 ```sh
-sudo -u dockitchen -H uv tool install git+https://github.com/DataKitchen/dockitchen@v0.7.1
+sudo -u dockitchen -H uv tool install git+https://github.com/DataKitchen/dockitchen@v0.7.2
 sudo -u dockitchen -H /opt/dockitchen/home/.local/bin/dockitchen --version
 ```
 
 If the host cannot reach GitHub or PyPI, download the wheel elsewhere (from PyPI or the GitHub release), copy it
 over and install the file instead: `uv tool install ./dockitchen-0.5.3-py3-none-any.whl`. Add extras the same way when
-the server uses an API backend: `uv tool install "dockitchen[anthropic] @ git+https://github.com/DataKitchen/dockitchen@v0.7.1"`.
+the server uses an API backend: `uv tool install "dockitchen[anthropic] @ git+https://github.com/DataKitchen/dockitchen@v0.7.2"`.
 
 `uv tool install` puts the package in one virtualenv per account. To run two instances on different releases, give
 each its own virtualenv instead:
@@ -66,7 +66,7 @@ each its own virtualenv instead:
 ```sh
 sudo -u dockitchen -H uv venv /opt/dockitchen/venvs/team
 sudo -u dockitchen -H uv pip install --python /opt/dockitchen/venvs/team \
-  git+https://github.com/DataKitchen/dockitchen@v0.7.1
+  git+https://github.com/DataKitchen/dockitchen@v0.7.2
 ```
 
 ## Lay out the instance
@@ -195,8 +195,8 @@ and keep the extras you had. `dockitchen-ghost` is not on PyPI yet, so it comes 
 
 ```sh
 sudo -u dockitchen -H uv tool install --force \
-  "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.7.1" \
-  --with "git+https://github.com/DataKitchen/dockitchen@v0.7.1#subdirectory=plugins/dockitchen-ghost"
+  "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.7.2" \
+  --with "git+https://github.com/DataKitchen/dockitchen@v0.7.2#subdirectory=plugins/dockitchen-ghost"
 ```
 
 With a virtualenv per instance: `uv pip install --python /opt/dockitchen/venvs/team <plugin>`. Check what the server
@@ -257,7 +257,12 @@ next:
 
 The unit runs `<venv>/bin/dockitchen serve --config <file>` as `dockitchen`, reads `/etc/dockitchen/team.env`,
 restarts after a crash (not after a refusal, exit 2), and is hardened: the system is read only except the state folder,
-the workspace and the account's home, and `~/.ssh` stays read only. It refuses a path with a space, a second unit for
+the workspace, the account's home and `publish.site_repo` (a website publish commits into it), and `~/.ssh` stays read
+only. The installer checks `publish.site_repo` as root even though the clone belongs to the service account (git's
+`safe.directory` check does not refuse that read-only check). If the clone belongs to another account, the printed
+`next:` lines include a warning with the `chown -R dockitchen: <clone>` that fixes it: the server runs git there as
+`dockitchen`, and git would refuse a clone it does not own. If it says the folder `is not a git clone`, the message
+carries git's own reason; clone the website repo there as `dockitchen` (`sudo -u dockitchen -H git clone ...`). It refuses a path with a space, a second unit for
 the same instance with another configuration, and a port another installed instance uses. With `--venv DIR` it runs
 the package in that virtualenv instead of the one you ran it from. On `systemctl stop` or `restart` the unit
 (`KillMode=mixed`) sends SIGTERM to the server alone: it stops taking jobs from its queue, waits up to 60 seconds for
@@ -280,7 +285,7 @@ Run the two printed commands, then check it:
 
 ```sh
 sudo journalctl -u dockitchen-team.service -n 20     # ends with: ready team 8080
-curl -s http://127.0.0.1:8080/api/version            # {"version":"0.7.1","instance":"team","draining":false}
+curl -s http://127.0.0.1:8080/api/version            # {"version":"0.7.2","instance":"team","draining":false}
 ```
 
 On macOS, run `dockitchen serve service install --config <file>` as the account itself. It writes

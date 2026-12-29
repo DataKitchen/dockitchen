@@ -13,18 +13,25 @@
 # times the worst of three runs of tests/perf/test_documents.py (one of test_workspace_load.py) on the same MacBook,
 # load average 4 to 21 (it had been at 22 a few minutes before). documents.N.cold (the whole listing on a fresh
 # server) did not change: it still builds every document's state.
+#
+# The ones marked (0.7.2) were tightened on 2026-12-29 after a row's Unpublish choices were kept like its state (they
+# were most of a warm whole listing): about 2.5 times the worst of four runs of tests/perf/test_documents.py on the
+# same MacBook, load average 4 to 9. `all.changed` is the whole listing right after a comment on one document (every
+# other row is signed again, one is rebuilt); "0.7.1 code" is the same test run on the code before the change.
 metrics:
   # GET /api/documents, first answer after start (cold) and 15 repeats: the whole list and the page's ?per=25&page=1
   documents.50.cold: {max: 1.2}            # 0.45 (0.7.1)
-  documents.50.all.p50: {max: 0.12}        # 0.046 (0.7.1)
-  documents.50.all.p95: {max: 0.25}        # 0.088 (0.7.1)
+  documents.50.all.p50: {max: 0.03}        # 0.011 (0.7.2; 0.7.1: 0.046)
+  documents.50.all.p95: {max: 0.08}        # 0.012 (0.7.2; 0.7.1: 0.088)
   documents.50.page.p50: {max: 0.07}       # 0.025 (0.7.1)
   documents.50.page.p95: {max: 0.26}       # 0.10 (0.7.1)
   documents.200.cold: {max: 6.5}           # 2.54 (0.7.1)
-  documents.200.all.p50: {max: 0.4}        # 0.15 (0.7.1)
-  documents.200.all.p95: {max: 0.6}        # 0.23 (0.7.1)
+  documents.200.all.p50: {max: 0.12}       # 0.046 (0.7.2; 0.7.1: 0.15)
+  documents.200.all.p95: {max: 0.3}        # 0.053 (0.7.2; 0.7.1: 0.23)
   documents.200.page.p50: {max: 0.12}      # 0.045 (0.7.1)
   documents.200.page.p95: {max: 0.5}       # 0.19 (0.7.1)
+  documents.50.all.changed.p50: {max: 0.3}    # 0.100 (0.7.2; 0.7.1 code: 0.125)
+  documents.200.all.changed.p50: {max: 0.75}  # 0.291 (0.7.2; 0.7.1 code: 0.436)
   documents.50.page.cold: {max: 0.75}      # 0.29 (0.7.1)
   documents.200.page.cold: {max: 1.6}      # 0.63 (0.7.1)
 

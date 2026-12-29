@@ -391,8 +391,11 @@ def test_callback_cross_site_navigation_allowed(served_team):
                                    "Sec-Fetch-Dest": "empty"}).status_code == 403
 
 
-def test_refusals_back_off_per_address(served_team):
+def test_refusals_back_off_per_address(served_team, monkeypatch):
     srv = served_team()
+    b = srv["app"].state.backoff
+    now = b.clock()
+    monkeypatch.setattr(b, "clock", lambda: now)        # a first failure waits 1 s: a slow runner could outlast it
     srv["google"].next_identity("eve@other.example", hd="other.example")
     with srv["client"]() as c:
         assert error_of(sign_in_with_google(c, srv)) == "domain"

@@ -24,6 +24,7 @@
   // figure, the time left. No figure once the estimate has run out or while review points are applied (jobs._progress).
   function nowText(j) {
     var s = left(j), parts = [];
+    if (j.status === 'queued') return 'Queued';
     if (j.phase) parts.push(j.phase);
     if (s != null) parts.push(DK.leftText(s));
     return parts.length ? parts.join(' · ') : 'Running';
@@ -199,7 +200,7 @@
       if (!j.live || !box) return;
       var row = box.querySelector('.job[data-job="' + j.job + '"]');
       if (!row) return;
-      row.querySelector('.l1 .r').textContent = leftText(j);
+      row.querySelector('.l1 .r').textContent = rightText(j);      // a queued job stays "Queued" (0.7.2)
       var bar = row.querySelector('.pbar');
       if (bar) bar.setAttribute('aria-valuetext', pct(j) + '%, ' + nowText(j));
     });

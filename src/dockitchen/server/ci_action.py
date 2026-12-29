@@ -41,10 +41,20 @@ LOG = logging.getLogger("dockitchen.server.ci_action")
 SINCE_FILE = "ci-since"
 WORKTREES = "ci-worktree"
 COVERS = "covers"       # the job's file naming the HEAD the run was asked at
+ESTIMATE_TRIES = 3      # starts that find `ci-since` moved while they estimated, before one takes the stale estimate
+GIT_WAIT_S = 10.0       # seconds a ci start waits for the clone's git sync lock to prune worktrees (a push may hold it)
 
 
 class CiRefused(ValueError):
     """The run cannot start; the message says why."""
+
+
+class _SinceMoved(Exception):
+    """`ci-since` moved while the start estimated outside the row lock: estimate again from `since`."""
+
+    def __init__(self, since: str):
+        super().__init__(since)
+        self.since = since
 
 
 def _head(root: Path) -> str:
@@ -78,14 +88,28 @@ def _live(executor) -> Job | None:
 
 
 def _sweep(executor, cfg: ServerConfig, keep: Path | None = None) -> None:
-    """Remove the worktrees a ci job left behind (a crash, a lost worker); only called with no ci job alive."""
+    """Remove the worktrees a ci job left behind (a crash, a lost worker); only called with no ci job alive, under the
+    executor's row lock. The `git worktree prune` that goes with it is `_prune`'s, once that lock is let go."""
     base = cfg.state_dir / WORKTREES
     if base.is_dir():
         for d in base.iterdir():
             if d != keep:
                 shutil.rmtree(d, ignore_errors=True)
-    with gitsync.lock(executor.root):
-        gitsync._run(executor.root, "worktree", "prune")
+
+
+def _prune(root: Path, wait: float | None = None) -> None:
+    """`git worktree prune` under the clone's git sync lock, waiting for it at most `wait` seconds (GIT_WAIT_S): a ci
+    start never holds the row lock while it waits (0.7.2, the 0.7.1 server review's F1), and a push holding the git
+    lock does not hold the start up for long. Skipped when the lock is not had in time (the next sweep prunes): git
+    prunes only entries whose worktree folder is gone, so it is safe beside a ci job's live worktree."""
+    f = gitsync.lock_file(root)
+    if f is None:
+        return
+    with gitsync.hold(f, GIT_WAIT_S if wait is None else wait) as got:
+        if got:
+            gitsync._run(root, "worktree", "prune")
+        else:
+            LOG.warning("ci: the git sync lock was busy; the worktrees are pruned next time")
 
 
 def _estimate(since: str) -> tuple[int, int]:
@@ -111,11 +135,32 @@ def start(executor, cfg: ServerConfig, requester: Requester | None) -> dict:
         record(cfg, head)
         return {"status": "recorded", "head": head,
                 "line": "ci will cover the commits made from now on; nothing to regenerate yet"}
-    docs, calls = _estimate(since) if since != head else (0, 0)       # read-only: outside the lock
+    for tries in range(ESTIMATE_TRIES, 0, -1):
+        docs, calls = _estimate(since) if since != head else (0, 0)       # read-only: outside the lock
+        try:
+            out = _start_locked(executor, cfg, requester, head, since, docs, calls, last=tries == 1)
+            break
+        except _SinceMoved as moved:
+            since = moved.since
+    _prune(root)            # after the sweep, with the row lock let go: it waits on the git lock (F1)
+    return out
+
+
+def _start_locked(executor, cfg: ServerConfig, requester: Requester | None, head: str, since: str, docs: int,
+                  calls: int, last: bool = True) -> dict:
+    """The live check, the sweep and the submit, under the row lock. `_SinceMoved` when a run settled since `since`
+    was read: the caller estimates again with the lock let go (0.7.2 server/CLI review: ci.plan and plan_replay read
+    git and files, and held every submit, cancel and status poll up). On the `last` try the start goes on from where
+    that run ended with the estimate it has: one made from an older `since` covers more commits, never fewer."""
     with executor._lock:        # the live check, the sweep and the submit are one step: two starts make one job, and the
         live = _live(executor)  # sweep never meets a worktree a job of ours is about to use
         if live is not None:
             raise Busy(busy_result(live, executor._name(live)))
+        now = last_covered(cfg)     # F6: a run that settled since `since` was read has moved it (the settle records
+        if now is not None and now != since:    # its covers under this lock): start from where it ended
+            if not last:
+                raise _SinceMoved(now)
+            since = now
         _sweep(executor, cfg)
         if since == head:
             return {"status": "nothing", "since": since, "head": head, "line": "no commits since the last ci run"}
@@ -178,23 +223,30 @@ def _announce(cfg: ServerConfig, text: str) -> None:
     threading.Thread(target=go, name="dk-ci-announce", daemon=True).start()
 
 
+def record_covers(executor, job_id: str) -> None:
+    """A done run moves `ci-since` to the HEAD it was asked at (its COVERS file). The executor calls it under its row
+    lock as the run's row ends `done` (0.7.2, the 0.7.1 server review's F6), so a start, which reads `ci-since` under
+    that lock too, never sees the run ended and `ci-since` not yet moved. A file write only: no git, no wait."""
+    try:
+        covers = (executor._folder(job_id) / "files" / COVERS).read_text(encoding="utf-8").strip()
+    except OSError:
+        covers = ""
+    if covers:
+        record(executor.cfg, covers)
+
+
 def settled(executor, job_id: str, status: str) -> None:
     """The executor's hook for a ci job that ended (`done`, `failed`, `cancelled` or `lost`): its worktree is removed
-    (the job removes its own; this is for one that was killed), `ci-since` moves for a done one, and the outcome is
-    announced."""
+    (the job removes its own; this is for one that was killed) and the outcome is announced."""
     job = executor._job_json(job_id) or {}
     wt = _worktree_of(job)
     if wt is not None:
         shutil.rmtree(wt, ignore_errors=True)
         with gitsync.lock(executor.root):
             gitsync._run(executor.root, "worktree", "prune")
-    if status == "done":
-        try:
-            covers = (executor._folder(job_id) / "files" / COVERS).read_text(encoding="utf-8").strip()
-        except OSError:
-            covers = ""
-        if covers:
-            record(executor.cfg, covers)
+    # `ci-since` is not written here: the settle recorded a done run's covers under the row lock. This hook may run
+    # late (after the prune above waited on the git lock), and writing them again could put an older HEAD back over
+    # a newer run's, so the next run regenerated what that run covered (a second pull request).
     text = announcement(status, _result(executor, job_id))
     if text:
         _announce(executor.cfg, text)
