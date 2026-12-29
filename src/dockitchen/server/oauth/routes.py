@@ -63,6 +63,7 @@ MAX_CLIENTS = 5000
 UNUSED_GRACE_S = 3600
 TOKEN_PER_MINUTE = 60
 NO_STORE = {"cache-control": "no-store"}
+STATE_TOO_LONG = f"state is longer than {redirects.MAX_STATE} bytes"
 
 
 def _error(status: int, error: str, description: str | None = None, headers: dict | None = None) -> JSONResponse:
@@ -214,6 +215,8 @@ def mount(app: FastAPI, cfg: ServerConfig, server: AuthorizationServer) -> None:
         if _duplicated(request):
             return consent.error_page(cfg, "invalid_request", "a parameter is sent more than once", nonce=nonce)
         params = _authorize_params(request.query_params)
+        if redirects.state_too_long(params):
+            return consent.error_page(cfg, "invalid_request", STATE_TOO_LONG, nonce=nonce)
         with sessionmaker() as s:
             try:
                 grant = server.consent_grant(s, params)
@@ -237,6 +240,8 @@ def mount(app: FastAPI, cfg: ServerConfig, server: AuthorizationServer) -> None:
             return _error(400, "invalid_request", "decision must be \"allow\" or \"deny\"")
         allow = body["decision"] == "allow"
         params = _authorize_params(body)
+        if redirects.state_too_long(params):
+            return _error(400, "invalid_request", STATE_TOO_LONG)
         with sessionmaker() as s:
             account = s.get(Account, ws.account_id)
             status, payload, headers = server.authorization_response(s, params, account if allow else None)

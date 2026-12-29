@@ -95,14 +95,16 @@ SETTING_TEXT = st.text(st.characters(blacklist_characters="\x00{", blacklist_cat
 
 @given(settings=st.dictionaries(st.sampled_from(["note", "..", "x"]), st.none() | st.integers() | SETTING_TEXT))
 def test_publish_settings_values_are_texts(settings):
-    """`settings` values are texts (the schema's additionalProperties), checked before any call is built."""
+    """`settings` values are texts (the schema's additionalProperties), checked before any call is built; a number
+    becomes its text first, and only a value that is neither (null here) is refused."""
     tool = mcp_tools.TOOLS["request_publish"]
+    args = {"doc": "my-doc", "settings": settings}
     try:
-        mcp_tools.check(tool, {"doc": "my-doc", "settings": settings})
+        mcp_tools.check(tool, args)
     except mcp_tools.ArgError:
-        assert not all(isinstance(v, str) for v in settings.values())
+        assert any(v is None for v in settings.values())
         return
-    assert all(isinstance(v, str) for v in settings.values())
+    assert all(isinstance(v, str) for v in args["settings"].values())
 
 
 @pytest.mark.parametrize("name", TOOLS)

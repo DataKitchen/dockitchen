@@ -26,7 +26,7 @@ def test_release_workflow_uses_trusted_publishing():
     pypi = wf["jobs"]["pypi"]
     assert pypi["environment"] in ("pypi", {"name": "pypi"})
     assert pypi["permissions"]["id-token"] == "write"
-    assert pypi["needs"] == "build"
+    assert pypi["needs"] == ["build", "sign"]        # nothing goes to PyPI until every release file is signed
     assert any(s.get("uses", "").startswith("pypa/gh-action-pypi-publish@") for s in pypi["steps"])
     for s in pypi["steps"]:
         if s.get("uses", "").startswith("pypa/"):
@@ -39,16 +39,18 @@ def test_release_workflow_jobs_in_order_and_least_privilege():
     wf = yaml.safe_load(RELEASE)
     assert wf["permissions"] == {"contents": "read"}
     jobs = wf["jobs"]
-    assert set(jobs) == {"build", "pypi", "github-release"}
+    assert set(jobs) == {"build", "sign", "pypi", "github-release"}
     assert "permissions" not in jobs["build"] or "id-token" not in jobs["build"]["permissions"]
-    assert jobs["github-release"]["needs"] == "pypi"
-    assert jobs["github-release"]["permissions"] == {"contents": "write", "id-token": "write"}
+    assert jobs["sign"]["needs"] == "build"
+    assert jobs["sign"]["permissions"] == {"id-token": "write", "contents": "read"}
+    assert jobs["github-release"]["needs"] == ["sign", "pypi"]
+    assert jobs["github-release"]["permissions"] == {"contents": "write"}
     build = "\n".join(str(s) for s in jobs["build"]["steps"])
     assert "astral-sh/setup-uv" in build and "uv build" in build and "upload-artifact" in build
     assert "GITHUB_REF_NAME" in build          # the tag must equal v + project.version
     release = "\n".join(str(s) for s in jobs["github-release"]["steps"])
     assert 'gh release create "$GITHUB_REF_NAME"' in release and "--verify-tag" in release
-    assert "--notes-file" in release and "CHANGELOG.md" in release and "dist/*" in release
+    assert "--notes-file" in release and "CHANGELOG.md" in release and "signed/*" in release
 
 
 
@@ -67,33 +69,46 @@ def test_release_is_verifiable():
     uploads = {s["with"]["name"]: s["with"]["path"] for s in build if "upload-artifact" in s.get("uses", "")}
     assert uploads == {"dist": "dist/", "sbom": "sbom/"}
     assert [s["with"]["name"] for s in jobs["pypi"]["steps"] if "download-artifact" in s.get("uses", "")] == ["dist"]
+    sign = "\n".join(s.get("run", "") for s in jobs["sign"]["steps"])
+    assert "sha256sum" in sign and "sbom/*" in sign and "dist/*" in sign and "install/install.ps1" in sign
     release = "\n".join(s.get("run", "") for s in jobs["github-release"]["steps"])
-    assert "sha256sum" in release
+    assert "sha256sum --check --strict SHA256SUMS" in release      # attached exactly as summed and signed
     create = release[release.index("gh release create"):]
-    assert "sbom/*" in create and "SHA256SUMS" in create
-    assert jobs["github-release"]["permissions"] == {"contents": "write", "id-token": "write"}
+    assert "signed/*" in create
+    assert jobs["github-release"]["permissions"] == {"contents": "write"}
 
 
 def test_release_files_carry_sigstore_bundles():
     """0.7.3 S2: every file the release attaches gets a Sigstore bundle, checked against this workflow's identity, and
     the bundles go on the release (OpenSSF Scorecard's Signed-Releases check); docs/how-to/verify-a-release.md shows
-    the same identity."""
+    the same identity. The signing is its own job, before the PyPI publish: if it fails nothing is published."""
     wf = yaml.safe_load(RELEASE)
-    steps = wf["jobs"]["github-release"]["steps"]
+    steps = wf["jobs"]["sign"]["steps"]
     names = [s.get("uses", "") + s.get("run", "") for s in steps]
     sign_at = next(i for i, n in enumerate(names) if n.startswith("sigstore/gh-action-sigstore-python@"))
     sums_at = next(i for i, n in enumerate(names) if "sha256sum" in n)
-    create_at = next(i for i, n in enumerate(names) if "gh release create" in n)
-    assert sums_at < sign_at < create_at              # SHA256SUMS is signed too; the release has the bundles
+    upload_at = next(i for i, n in enumerate(names) if n.startswith("actions/upload-artifact@"))
+    assert sums_at < sign_at < upload_at              # SHA256SUMS is signed too; the bundles go on as an artifact
+    assert steps[upload_at]["with"] == {"name": "signed", "path": "sums/", "if-no-files-found": "error"}
+    assert "sign" in wf["jobs"]["pypi"]["needs"] and "sign" in wf["jobs"]["github-release"]["needs"]
+    assert not any(s.get("uses", "").startswith("sigstore/") for j in ("pypi", "github-release")
+                   for s in wf["jobs"][j]["steps"])      # nothing is signed after the publish
+    release = wf["jobs"]["github-release"]["steps"]
+    assert [s["with"]["name"] for s in release if "download-artifact" in s.get("uses", "")] == ["signed"]
+    create = next(s["run"] for s in release if "gh release create" in s.get("run", ""))
+    assert 'gh release create "$GITHUB_REF_NAME" signed/*' in create      # the files, SHA256SUMS and the bundles
     sign = steps[sign_at]["with"]
     assert sign["inputs"] == "sums/*" and sign["verify"] is True
     identity = "https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}"
     assert sign["verify-cert-identity"] == identity
     assert sign["verify-oidc-issuer"] == "https://token.actions.githubusercontent.com"
-    assert sign["release-signing-artifacts"] is False
-    assert "sums/*.sigstore.json" in steps[create_at]["run"]
+    assert sign["release-signing-artifacts"] is False and sign["upload-signing-artifacts"] is False
     for job, spec in wf["jobs"].items():              # id-token only where something is signed or published
-        assert ("id-token" in spec.get("permissions", {})) == (job in ("pypi", "github-release")), job
+        assert ("id-token" in spec.get("permissions", {})) == (job in ("sign", "pypi")), job
+    for job, spec in wf["jobs"].items():              # no job keeps a git token around after its checkout
+        for s in spec["steps"]:
+            if s.get("uses", "").startswith("actions/checkout@"):
+                assert s["with"]["persist-credentials"] is False, job
     doc = (ROOT / "docs" / "how-to" / "verify-a-release.md").read_text(encoding="utf-8")
     assert "sigstore verify identity" in doc
     assert "--cert-identity https://github.com/DataKitchen/dockitchen/.github/workflows/release.yml@refs/tags/v" in doc

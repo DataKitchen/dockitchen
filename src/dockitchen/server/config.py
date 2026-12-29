@@ -170,7 +170,9 @@ def _bool(v: Any) -> bool:
     return v if isinstance(v, bool) else str(v).strip().lower() in ("1", "true", "yes", "on")
 
 
-def _path(v: Any) -> Path | None:
+def _path(v: Any, key: str = "") -> Path | None:
+    if v is not None and "\x00" in str(v):       # no file system takes it: say which setting, as workspace._path does
+        raise ValueError(f"{key or 'a path'}: may not hold a NUL character, got {v!r}")
     try:
         return Path(str(v)).expanduser() if v not in (None, "") else None
     except (RuntimeError, ValueError):        # `~name` for an account that does not exist
@@ -334,7 +336,7 @@ def _publish(raw: Any) -> PublishSetting:
     live = raw.get("agents_live", True)
     if not isinstance(live, bool):      # a typo must not turn the gate off or on by accident
         raise ValueError(f"publish.agents_live must be true or false, not {live!r}")
-    return PublishSetting(site_repo=_path(raw.get("site_repo")), push=push, agents_live=live,
+    return PublishSetting(site_repo=_path(raw.get("site_repo"), "publish.site_repo"), push=push, agents_live=live,
                           secrets=_publish_secrets(raw.get("secrets")),
                           allow_private_hosts=_allow_private(raw.get("allow_private_hosts")))
 
@@ -467,8 +469,8 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
     except (TypeError, ValueError, AttributeError) as e:     # AttributeError: caps or budgets not a mapping
         raise ValueError(f"invalid configuration value: {e}") from e
     instance = str(data.get("instance", "default"))
-    state_dir = _path(data.get("state_dir")) or Path.home() / ".dockitchen" / instance
-    workspace = _path(data.get("workspace")) or state_dir / "workspace"
+    state_dir = _path(data.get("state_dir"), "state_dir") or Path.home() / ".dockitchen" / instance
+    workspace = _path(data.get("workspace"), "workspace") or state_dir / "workspace"
     host = str(data.get("host", "127.0.0.1"))
     single_user = _bool(data.get("single_user", False))
     public_url = str(data.get("public_url") or "")
@@ -484,7 +486,7 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
     return ServerConfig(
         instance=instance, state_dir=state_dir, workspace=workspace, host=host, port=port,
         single_user=single_user, public_url=public_url, database_url=data.get("database_url") or None,
-        tls_cert=_path(data.get("tls_cert")), tls_key=_path(data.get("tls_key")),
+        tls_cert=_path(data.get("tls_cert"), "tls_cert"), tls_key=_path(data.get("tls_key"), "tls_key"),
         trusted_proxy=str(proxy) if proxy else None, trusted_proxies=proxies,
         caps=caps, budgets=budgets, pause_retry_s=pause, admins=_as_list(data.get("admins"), "admins"),
         models=_models(data.get("models")), signin=_signin(data.get("signin")),

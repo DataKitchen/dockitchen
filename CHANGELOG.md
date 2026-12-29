@@ -15,7 +15,10 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   `SAPLING_URL` that is not http or https.
 - Added: each file on a GitHub release (wheel, sdist, installers, SBOM, `SHA256SUMS`) has a Sigstore signature
   bundle, `<file>.sigstore.json`, made by the release workflow's own identity. docs/how-to/verify-a-release.md shows
-  how to check one with `sigstore verify identity`.
+  how to check one with `sigstore verify identity`. The files are signed before anything goes to PyPI, so a signing
+  failure stops the release with nothing published.
+- Changed: every `actions/checkout` step in `.github/workflows` sets `persist-credentials: false`, so no later step
+  of a job can use the git token the checkout would otherwise leave behind.
 - Changed: every GitHub Action in `.github/workflows` is pinned to a full commit SHA, with its version in a comment;
   Dependabot keeps the pins current.
 - Security: the leak scan's email and internal-host patterns now run in linear time. A long line with no match
@@ -40,13 +43,20 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Fixed (found by the fuzz tests): a document name, comment id, comment target, due date, version name or
   `plugin new` name with a trailing newline is refused (`$` in their patterns let one through).
 - Fixed (fuzz tests): a workspace file or server config with a mapping key that is a number next to text keys, a
-  `~name` path for an account that does not exist, a NUL in a path, `caps:` that is not a mapping or
+  `~name` path for an account that does not exist, a NUL in a path (the workspace file's paths and the server
+  config's `state_dir`, `workspace`, `tls_cert`, `tls_key` and `publish.site_repo`), `caps:` that is not a mapping or
   `trusted_proxies: false` now says what is wrong instead of failing with a traceback. So does a server config that
   is not valid YAML.
+- Changed: a server config's `admins:` or `trusted_proxies:` written as a mapping (`admins: {ann: 1}`) is refused
+  with "expected a list or a comma-separated text". Before, its keys were quietly taken as the list.
 - Fixed (fuzz tests): a pack's `requires:` or a plugin manifest's `api:` with a number of thousands of digits is
   refused as malformed instead of failing with a traceback.
 - Fixed (fuzz tests): MCP tool arguments are checked against the schema's item counts and map values before anything
-  runs: `revert` takes at most 200 paragraphs, and `request_publish` settings must be texts.
+  runs: `revert` takes at most 200 paragraphs, and an error says "at most 200 entries, got 201" or "at least 1 entry,
+  got 0".
+- Changed: `request_review` and `request_publish` settings take texts, numbers and true/false. A number or true/false
+  is stored as text (`3` as "3", false as "false"). 0.7.2 took them for `request_review` only; anything else is refused.
+- Fixed: `scripts/bump_version.py` writes LF line endings on Windows too; it wrote CRLF there.
 
 ## 0.7.2 (2026-12-29)
 

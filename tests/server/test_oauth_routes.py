@@ -435,6 +435,22 @@ def test_authorize_error_never_redirects(app, eng, owner, over):
     assert r.headers["x-frame-options"] == "DENY"
 
 
+def test_a_state_longer_than_the_limit_is_refused(app, eng, owner):
+    """`state` is at most MAX_STATE bytes, so the answer's redirect stays within what consent.html follows."""
+    cid = new_client(app)
+    headers = signed_in(app, eng, owner)
+    longest = "\u20ac" * (redirects.MAX_STATE // 3)        # 3 bytes each in UTF-8
+    r = call(app, "GET", "/oauth/authorize", params=authorize_params(cid, state=longest), headers=headers)
+    assert r.status_code == 200, r.text
+    r = consent(app, headers, authorize_params(cid, state=longest))
+    assert r.status_code == 200 and redirects.is_loopback_answer(r.json()["redirect"]), r.text
+    too_long = longest + "x" * (redirects.MAX_STATE - len(longest.encode()) + 1)
+    r = call(app, "GET", "/oauth/authorize", params=authorize_params(cid, state=too_long), headers=headers)
+    assert r.status_code == 400 and "state is longer than 1024 bytes" in r.text and "location" not in r.headers
+    r = consent(app, headers, authorize_params(cid, state=too_long))
+    assert r.status_code == 400 and r.json()["error_description"] == "state is longer than 1024 bytes", r.text
+
+
 # ---- POST /oauth/authorize (the consent decision)
 
 def test_consent_allow_issues_code(app, eng, owner):

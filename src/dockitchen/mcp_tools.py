@@ -1023,10 +1023,25 @@ def _strings(value, path: str):
             yield from _strings(v, f"{path}[{i}]")
 
 
+SETTINGS_AS_TEXT = ("request_review", "request_publish")
+
+
+def _settings_as_text(tool: Tool, arguments: dict) -> None:
+    """A setting given as true/false or a number becomes its text ("true", "false", "3"), as 0.7.2 took it, so an agent
+    sending `settings: {draft: false}` is not refused; anything else is left for the schema to judge."""
+    settings = arguments.get("settings")
+    if tool.name not in SETTINGS_AS_TEXT or not isinstance(settings, dict):
+        return
+    arguments["settings"] = {k: ("true" if v else "false") if isinstance(v, bool)
+                             else str(v) if isinstance(v, (int, float)) else v for k, v in settings.items()}
+
+
 def check(tool: Tool, arguments, versioned: bool = False) -> None:
-    """Raise ArgError unless the arguments fit the tool's schema and travel safely."""
+    """Raise ArgError unless the arguments fit the tool's schema and travel safely. request_review's and
+    request_publish's true/false and number settings are turned into text first, in `arguments`."""
     if not isinstance(arguments, dict):
         raise ArgError("arguments: must be an object")
+    _settings_as_text(tool, arguments)
     errs = check_schema(arguments, schema_of(tool, versioned), "arguments")
     if errs:
         raise ArgError("; ".join(errs))

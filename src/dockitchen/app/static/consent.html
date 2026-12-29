@@ -45,9 +45,10 @@
   const msg = document.getElementById("dk-msg");
   const buttons = root.querySelectorAll("button");
   // The answer's redirect is the client's registered callback: only the three loopback forms the server accepts
-  // (oauth/redirects.py), checked again here before the browser follows it.
+  // (oauth/redirects.py), checked again here before the browser follows it. 3840 is redirects.MAX_ANSWER_LENGTH:
+  // the callback (at most 512 characters) with its code or error and its state (at most 1024 bytes, percent-encoded).
   function loopback(uri) {
-    return typeof uri === "string" && uri.length <= 4096 &&
+    return typeof uri === "string" && uri.length <= 3840 &&
       /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):[1-9][0-9]{0,4}\/[\x21-\x7e]*$/.test(uri) && !/[\\#]/.test(uri);
   }
   async function decide(decision) {
@@ -68,7 +69,9 @@
         location.assign(data.redirect);
         return;
       }
-      msg.textContent = data.error_description || data.error || `The sign-in failed (${response.status}).`;
+      msg.textContent = response.ok
+        ? "The server answered with a redirect this page refuses to follow (not a loopback callback on this computer)."
+        : data.error_description || data.error || `The sign-in failed (${response.status}).`;
     } catch (err) {
       msg.textContent = "The server could not be reached.";
     }
