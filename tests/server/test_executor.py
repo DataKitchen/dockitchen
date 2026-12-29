@@ -1343,3 +1343,54 @@ def test_a_cancel_while_a_settle_cleans_up_stays_cancelled(mk, ws, monkeypatch):
     ex._settle(strict=True)
     assert status_of(ex, j) == "cancelled"
     assert jobs._load(ws.root / jobs.DIR / j)["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("when", ["before_rewind", "before_requeue", "after_rewind"])
+def test_a_real_cancel_while_a_settle_cleans_up_is_taken_and_the_job_never_runs_again(mk, ws, monkeypatch, when):
+    """0.7.2 server/CLI review, must-fix 1: the user's real `cancel()` landing while the deferred cleanup runs (job.json
+    lost, then cancelled by `_rewind`'s own `jobs.cancel`, then queued by its requeue) is taken, not refused with "has
+    finished", and the row and job.json both end cancelled: the job is never queued to run again."""
+    ex = mk()
+    j = ex.submit(quick("alpha"))["job"]
+    _half_done(ex, ws, j, "lost")
+    told = []
+    monkeypatch.setattr(ex, "_finished_event", lambda status, doc, job_id, *r: told.append((job_id, status)))
+    out = []
+
+    def cancel():
+        out.append(ex.cancel(j, None, is_admin=True))
+    real_rewind, real_requeue = ex._rewind, jobs.requeue
+
+    def rewind(job_id, requeue=True):
+        if when == "before_rewind":
+            cancel()
+        real_rewind(job_id, requeue)
+        if when == "after_rewind":
+            cancel()
+
+    def requeue(job_id, root):
+        if when == "before_requeue":
+            cancel()
+        real_requeue(job_id, root)
+    monkeypatch.setattr(ex, "_rewind", rewind)
+    monkeypatch.setattr(jobs, "requeue", requeue)
+    ex._settle(strict=True)
+    assert out and out[0]["status"] == "cancelled"
+    assert status_of(ex, j) == "cancelled"
+    assert jobs._load(ws.root / jobs.DIR / j)["status"] == "cancelled"
+    assert told == [(j, "cancelled")]
+    assert j not in ex._cleaning
+    ex.tick()
+    assert status_of(ex, j) == "cancelled"
+
+
+@pytest.mark.parametrize("left", ["queued", "cancelled"])
+def test_a_cancel_whose_job_json_a_settle_moved_on_stays_cancelled(mk, ws, left):
+    """A cancel whose own `jobs.cancel` finds job.json already `queued` or `cancelled` (a settle's cleanup got there)
+    is not refused and never puts the row back running, which had it queued to run again."""
+    ex = mk()
+    j = ex.submit(quick("alpha"))["job"]
+    _half_done(ex, ws, j, left)
+    assert ex.cancel(j, None, is_admin=True)["status"] == "cancelled"
+    assert status_of(ex, j) == "cancelled"
+    assert jobs._load(ws.root / jobs.DIR / j)["status"] == "cancelled"

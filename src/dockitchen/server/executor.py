@@ -84,6 +84,7 @@ class Executor:
         self.backend_kind = backend_kind or budgets.kind_of      # litellm and anthropic are API spend
         self.clock = clock
         self._waiting_failed: set[str] = set()      # jobs whose job_waiting failed (logged once)
+        self._cleaning: dict[str, int] = {}         # job id -> deferred settle cleanups queued or running (under _lock)
         self._sessions = sessionmaker(engine, expire_on_commit=False)
         self._lock = threading.RLock()      # row transitions (submit, cancel, claim and settle)
         self._tick_lock = threading.Lock()
@@ -317,6 +318,10 @@ class Executor:
             if row is None or row.status != "running":      # a cancel got there first
                 return False
             ended = self._ended(s, row, job, job_id, state, strict, after)
+        # A done ci run's covers are recorded here: after the row's session has committed, still under the row lock
+        # (so a ci start never sees the run ended and `ci-since` not yet moved). A crash between the commit and this
+        # write leaves `ci-since` where it was: the next run covers the same commits again and redoes that run's work
+        # (an extra pull request at worst); nothing is skipped.
         if ended[0] == "done" and ended[3] == "ci":
             self._ci_covered(job_id)
         self._queue_tells(job_id, ended, after)
@@ -412,6 +417,7 @@ class Executor:
             requeue = self._cleanup_of(row, job, state, strict)
             if requeue is not None:
                 made_now = bool(job.get("made_commit")) or self._moved_on(job)
+                self._cleaning[job_id] = self._cleaning.get(job_id, 0) + 1      # under the row lock: a cancel sees it
                 after.append(lambda: self._clean_then_settle(job_id, job, state, strict, requeue, made_now))
                 return row.status, row.doc, row.id, row.tool, self._name(row)
         d = self._folder(job_id)
@@ -770,21 +776,42 @@ class Executor:
         """Run a settle's cleanup with no lock held (it may wait on the clone's git sync lock), then settle the row
         under the row lock, and tell what it did once that lock is let go. The lock order stays the rule: the row lock
         is never held while the git lock is waited for. A cancel that got to the row while the cleanup ran wins: the
-        row stays cancelled and job.json is made to say so too (the cleanup may have queued it again)."""
-        self._rewind(job_id, requeue=requeue)
+        row stays cancelled and job.json is made to say so too (the cleanup may have queued it again), and the cancel
+        is told here, once job.json says cancelled. The job id is in `_cleaning` from the moment the settle queued this
+        until the row is settled: a cancel then only turns the row cancelled and leaves the stopping and dropping to
+        this cleanup (0.7.2 server/CLI review: its own `jobs.cancel` found job.json already moved on, was refused
+        "has finished", put the row back running, and the job was queued to run again)."""
         after: list[Callable[[], None]] = []
-        with self._lock:
-            with self._session() as s:
-                row = s.get(Job, job_id)
-                if row is None or row.status != "running":
-                    if row is not None and row.status == "cancelled":
-                        d = self._folder(job_id)
-                        if (self._job_json(job_id) or {}).get("status") in ("queued", "lost"):
-                            jobs._update(d, status="cancelled", finished_at=jobs._now())
-                    return
-                ended = self._ended(s, row, job, job_id, state, strict, None, made)
-            self._queue_tells(job_id, ended, after)
+        try:
+            self._rewind(job_id, requeue=requeue)
+            with self._lock:
+                with self._session() as s:
+                    row = s.get(Job, job_id)
+                    if row is None or row.status != "running":
+                        if row is not None and row.status == "cancelled":
+                            d = self._folder(job_id)
+                            left = self._job_json(job_id)
+                            if left is not None and left.get("status") != "cancelled":
+                                jobs._update(d, status="cancelled", finished_at=jobs._now())
+                            ended = ("cancelled", row.doc, row.id, row.tool, self._name(row))
+                            after.append(lambda: self._cancelled(job_id, ended))
+                    else:
+                        ended = self._ended(s, row, job, job_id, state, strict, None, made)
+                        self._queue_tells(job_id, ended, after)
+                self._done_cleaning(job_id)
+        except BaseException:
+            with self._lock:
+                self._done_cleaning(job_id)
+            raise
         self._tell(after)
+
+    def _done_cleaning(self, job_id: str) -> None:
+        """One deferred cleanup of `job_id` is over (under the row lock)."""
+        n = self._cleaning.get(job_id, 0) - 1
+        if n > 0:
+            self._cleaning[job_id] = n
+        else:
+            self._cleaning.pop(job_id, None)
 
     def _lost(self, s: Session, row: Job, job: dict, made: bool | None = None) -> None:
         """A worker that is gone, its cleanup done (`_clean_then_settle`): its row `lost` when it committed (the commit
@@ -961,6 +988,11 @@ class Executor:
                 row.status, row.finished = JobStatus.CANCELLED.value, self.clock()
                 row.error = f"cancelled by {getattr(by, 'name', None) or getattr(by, 'user_id', None) or 'someone'}"
                 ended = ("cancelled", row.doc, row.id, row.tool, self._name(row))
+                if was == "running" and job_id in self._cleaning:
+                    # a settle's deferred cleanup is stopping and dropping it already (`_clean_then_settle`): it finds
+                    # the row cancelled, makes job.json say so, and tells the cancel; a `jobs.cancel` here would find
+                    # job.json moved on and be refused
+                    return {"job": job_id, "status": "cancelled", "dropped": []}
             if was == "queued":
                 d = self._folder(job_id)
                 if self._job_json(job_id) is not None:
@@ -981,6 +1013,12 @@ class Executor:
                 if row is not None:
                     self._record_spend(s, row, self._job_json(job_id) or {})
         except jobs.JobError:
+            if (self._job_json(job_id) or {}).get("status") in ("queued", "cancelled"):
+                # a settle's cleanup got there first (`_rewind` cancels, then queues again): the row stays cancelled,
+                # and job.json is brought to match; putting the row back running would have it queued to run again
+                jobs._update(self._folder(job_id), status="cancelled", finished_at=jobs._now())
+                self._cancelled(job_id, ended)
+                return {"job": job_id, "status": "cancelled", "dropped": []}
             with self._session() as s:                  # it finished while we were stopping it: settle tells how
                 s.execute(update(Job).where(Job.id == job_id, Job.status == "cancelled")
                           .values(status="running", finished=None, error=None))

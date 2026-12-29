@@ -98,3 +98,17 @@ def test_an_mcp_stream_ends_cleanly_when_its_app_stops():
     anyio.run(main)
     assert sent[0]["type"] == "http.response.start"
     assert sent[-1] == {"type": "http.response.body", "body": b"", "more_body": False}
+
+
+def test_the_sse_exit_hook_mcp_http_overrides_still_exists():
+    """0.7.2 server/CLI review: mcp_http's `_KeepAliveResponse` ends an MCP stream at stop by overriding sse-starlette's
+    private `_listen_for_exit_signal_with_grace`. Renamed or dropped by an sse-starlette upgrade, the override would go
+    dead without a word and a stop would wait on every open MCP stream again: this fails first."""
+    import inspect
+
+    import sse_starlette.sse as sse
+    from dockitchen.server import mcp_http
+    name = "_listen_for_exit_signal_with_grace"
+    assert inspect.iscoroutinefunction(getattr(sse.EventSourceResponse, name, None)), f"sse-starlette has no {name}"
+    assert f"self.{name}" in inspect.getsource(sse.EventSourceResponse), f"sse-starlette no longer calls {name}"
+    assert name in vars(mcp_http._KeepAliveResponse)
