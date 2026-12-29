@@ -320,7 +320,7 @@ def _keys(doc: str) -> dict:
 # directly) every call signs, as before.
 
 RACY_NS = 2_000_000_000
-CACHE_SLOTS = 1024
+CACHE_SLOTS = 2048
 TRUST_S = 60.0
 _cache: OrderedDict[tuple, list] = OrderedDict()        # slot -> [signature, value, token, checked (monotonic)]
 _cache_lock = threading.Lock()

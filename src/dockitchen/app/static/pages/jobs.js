@@ -24,6 +24,7 @@
   // figure, the time left. No figure once the estimate has run out or while review points are applied (jobs._progress).
   function nowText(j) {
     var s = left(j), parts = [];
+    if (j.status === 'queued') return 'Queued';
     if (j.phase) parts.push(j.phase);
     if (s != null) parts.push(DK.leftText(s));
     return parts.length ? parts.join(' · ') : 'Running';
