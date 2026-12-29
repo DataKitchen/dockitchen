@@ -1,0 +1,9 @@
+# OSV-Scanner's ignore list (.github/workflows/osv-scanner.yml scans uv.lock with it). The scan fails on any known
+# vulnerability in a locked package. When one cannot be fixed by updating uv.lock (no fixed release yet) and does not
+# reach DocKitchen, add it here: its OSV id, an `ignoreUntil` date at most 90 days out (the scan fails again after it,
+# so someone looks again), and a reason that says why DocKitchen is not exposed. Remove the entry once a fix ships.
+
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+ignoreUntil = 2027-03-31
+reason = "PIL.ImageMath only, no fixed Pillow release yet; DocKitchen never uses ImageMath (Pillow only makes thumbnails)"

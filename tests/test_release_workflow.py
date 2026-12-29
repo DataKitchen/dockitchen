@@ -27,7 +27,7 @@ def test_release_workflow_uses_trusted_publishing():
     assert pypi["environment"] in ("pypi", {"name": "pypi"})
     assert pypi["permissions"]["id-token"] == "write"
     assert pypi["needs"] == "build"
-    assert any(s.get("uses") == "pypa/gh-action-pypi-publish@release/v1" for s in pypi["steps"])
+    assert any(s.get("uses", "").startswith("pypa/gh-action-pypi-publish@") for s in pypi["steps"])
     for s in pypi["steps"]:
         if s.get("uses", "").startswith("pypa/"):
             assert not set(s.get("with", {})) & {"password", "user", "repository-url"}
@@ -42,7 +42,7 @@ def test_release_workflow_jobs_in_order_and_least_privilege():
     assert set(jobs) == {"build", "pypi", "github-release"}
     assert "permissions" not in jobs["build"] or "id-token" not in jobs["build"]["permissions"]
     assert jobs["github-release"]["needs"] == "pypi"
-    assert jobs["github-release"]["permissions"] == {"contents": "write"}
+    assert jobs["github-release"]["permissions"] == {"contents": "write", "id-token": "write"}
     build = "\n".join(str(s) for s in jobs["build"]["steps"])
     assert "astral-sh/setup-uv" in build and "uv build" in build and "upload-artifact" in build
     assert "GITHUB_REF_NAME" in build          # the tag must equal v + project.version
@@ -71,7 +71,82 @@ def test_release_is_verifiable():
     assert "sha256sum" in release
     create = release[release.index("gh release create"):]
     assert "sbom/*" in create and "SHA256SUMS" in create
-    assert jobs["github-release"]["permissions"] == {"contents": "write"}
+    assert jobs["github-release"]["permissions"] == {"contents": "write", "id-token": "write"}
+
+
+def test_release_files_carry_sigstore_bundles():
+    """0.7.3 S2: every file the release attaches gets a Sigstore bundle, checked against this workflow's identity, and
+    the bundles go on the release (OpenSSF Scorecard's Signed-Releases check); docs/how-to/verify-a-release.md shows
+    the same identity."""
+    wf = yaml.safe_load(RELEASE)
+    steps = wf["jobs"]["github-release"]["steps"]
+    names = [s.get("uses", "") + s.get("run", "") for s in steps]
+    sign_at = next(i for i, n in enumerate(names) if n.startswith("sigstore/gh-action-sigstore-python@"))
+    sums_at = next(i for i, n in enumerate(names) if "sha256sum" in n)
+    create_at = next(i for i, n in enumerate(names) if "gh release create" in n)
+    assert sums_at < sign_at < create_at              # SHA256SUMS is signed too; the release has the bundles
+    sign = steps[sign_at]["with"]
+    assert sign["inputs"] == "sums/*" and sign["verify"] is True
+    identity = "https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}"
+    assert sign["verify-cert-identity"] == identity
+    assert sign["verify-oidc-issuer"] == "https://token.actions.githubusercontent.com"
+    assert sign["release-signing-artifacts"] is False
+    assert "sums/*.sigstore.json" in steps[create_at]["run"]
+    for job, spec in wf["jobs"].items():              # id-token only where something is signed or published
+        assert ("id-token" in spec.get("permissions", {})) == (job in ("pypi", "github-release")), job
+    doc = (ROOT / "docs" / "how-to" / "verify-a-release.md").read_text(encoding="utf-8")
+    assert "sigstore verify identity" in doc
+    assert "--cert-identity https://github.com/DataKitchen/dockitchen/.github/workflows/release.yml@refs/tags/v" in doc
+    assert "--cert-oidc-issuer https://token.actions.githubusercontent.com" in doc
+
+
+WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+
+
+def _uses(node):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "uses" and isinstance(v, str):
+                yield v
+            else:
+                yield from _uses(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _uses(v)
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
+def test_every_action_is_pinned_to_a_commit_sha(path):
+    """0.7.3 S2: every action and reusable workflow is pinned by full commit SHA with its version in a comment, which
+    Dependabot (.github/dependabot.yml) keeps current. A local action (./...) needs no pin."""
+    text = path.read_text(encoding="utf-8")
+    for use in _uses(yaml.safe_load(text)):
+        if use.startswith("./"):
+            continue
+        assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", use), f"{path.name}: {use} is not pinned to a commit SHA"
+        assert re.search(rf"uses: {re.escape(use)} # v\d+\.\d+\.\d+$", text, re.M), f"{path.name}: {use} has no version"
+
+
+def test_scanner_workflows():
+    """0.7.3 S2: CodeQL (Python and JavaScript) and OSV-Scanner (uv.lock) on pull requests and pushes to main, with
+    write access to code scanning on the job only; OSV-Scanner's ignores each carry a reason and an expiry."""
+    for name in ("codeql.yml", "osv-scanner.yml"):
+        wf = yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))
+        assert wf[True]["push"] == {"branches": ["main"]} and wf[True]["pull_request"] == {"branches": ["main"]}
+        assert wf["permissions"] == {}
+        (job,) = wf["jobs"].values()
+        assert job["permissions"] == {"security-events": "write", "contents": "read", "actions": "read"}
+    codeql = yaml.safe_load((ROOT / ".github" / "workflows" / "codeql.yml").read_text(encoding="utf-8"))
+    assert codeql["jobs"]["analyze"]["strategy"]["matrix"]["language"] == ["python", "javascript-typescript"]
+    osv = yaml.safe_load((ROOT / ".github" / "workflows" / "osv-scanner.yml").read_text(encoding="utf-8"))
+    scan = osv["jobs"]["scan"]
+    assert scan["uses"].startswith("google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@")
+    args = scan["with"]["scan-args"].split()
+    assert "--lockfile=./uv.lock" in args and "--config=./osv-scanner.toml" in args
+    assert scan["with"]["fail-on-vuln"] is True
+    ignored = tomllib.loads((ROOT / "osv-scanner.toml").read_text(encoding="utf-8")).get("IgnoredVulns", [])
+    for entry in ignored:
+        assert entry["id"] and len(entry["reason"]) > 20 and entry["ignoreUntil"], entry
 
 
 def test_scorecard_workflow_is_pinned_and_least_privilege():
