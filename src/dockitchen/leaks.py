@@ -20,10 +20,58 @@ TAG_FIELDS = ("tagger", "tagger-email", "message")
 
 # The built-in patterns of --path: (what it is, regex). A key's hit shows only its first characters, never the key.
 _EXAMPLE = r"(?:[a-z0-9-]+\.)*(?:example\.(?:com|org|net)|localhost)\b"
+_EMAIL_DOMAIN = r"@(?!" + _EXAMPLE + r")[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b"
+_EMAIL = re.compile(r"\b(?!git@)[A-Za-z0-9._%+-]+" + _EMAIL_DOMAIN)
+_HOST = re.compile(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:internal|corp|intranet|lan|local|home\.arpa)\b", re.I)
+
+
+class _Email:
+    """`_EMAIL.search` in linear time. A plain search tries every start in a long run of name characters and
+    scans the run each time (quadratic: a 40 KB minified line took seconds). The local part of a match ends at the
+    first `@` after its start, and the part after the `@` does not depend on the start, so each `@` is checked once
+    and only the first good one looks back for its leftmost start. Same matches as `_EMAIL.search`."""
+    pattern = _EMAIL.pattern
+    _domain = re.compile(_EMAIL_DOMAIN)
+    _start = re.compile(r"\b(?!git@)[A-Za-z0-9._%+-]")
+    _not_local = re.compile(r"[^A-Za-z0-9._%+@-]")
+
+    def search(self, text: str) -> re.Match | None:
+        run = 0                                     # where the run of local-part characters before this @ starts
+        at = text.find("@")
+        while at != -1:
+            gaps = list(self._not_local.finditer(text, run, at))
+            if gaps:
+                run = gaps[-1].end()
+            if run < at and self._domain.match(text, at):
+                s = self._start.search(text, run, at + 1)
+                if s and s.start() < at:
+                    return _EMAIL.match(text, s.start())
+            run = at + 1
+            at = text.find("@", run)
+        return None
+
+
+class _Host:
+    """`_HOST.search` in linear time. A match lies inside one dotted chain of labels and ends at one of the
+    endings (`.internal`, `.corp` ...), so only a chain with an ending is searched, and only up to its last
+    ending. Same matches as `_HOST.search`."""
+    pattern = _HOST.pattern
+    _chain = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*", re.I)
+    _end = re.compile(r"\.(?:internal|corp|intranet|lan|local|home\.arpa)\b", re.I)
+
+    def search(self, text: str) -> re.Match | None:
+        for c in self._chain.finditer(text):
+            ends = list(self._end.finditer(text, c.start(), min(c.end() + 1, len(text))))
+            if ends:
+                m = _HOST.search(text, c.start(), min(ends[-1].end() + 1, len(text)))
+                if m:
+                    return m
+        return None
+
+
 BUILTIN = (
-    ("email", re.compile(r"\b(?!git@)[A-Za-z0-9._%+-]+@(?!" + _EXAMPLE + r")[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b")),
-    ("internal host", re.compile(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:internal|corp|intranet|lan|local|home\.arpa)\b",
-                                 re.I)),
+    ("email", _Email()),
+    ("internal host", _Host()),
     ("private address", re.compile(r"\b(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])"
                                    r"(?:\.\d{1,3}){2}|127(?:\.\d{1,3}){3}|169\.254(?:\.\d{1,3}){2})\b")),
     # IPv6 unique-local (fc00::/7) and link-local (fe80::/10) addresses

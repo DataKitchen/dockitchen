@@ -413,6 +413,15 @@ def test_consent_page_escapes_the_client_name(app, eng, owner):
     assert "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;" in r.text
 
 
+def test_consent_page_never_fills_a_placeholder_inside_the_client_name(app, eng, owner):
+    """0.7.3: the page is filled in one pass, so a client named `{{account}}` shows that text, not the account."""
+    cid = new_client(app, client_name="{{account}} {{instance_heading}} {{params}}")
+    r = call(app, "GET", "/oauth/authorize", params=authorize_params(cid), headers=signed_in(app, eng, owner))
+    assert r.status_code == 200
+    assert "{{account}} {{instance_heading}} {{params}}" in r.text
+    assert r.text.count(owner.email) == 1
+
+
 @pytest.mark.parametrize("over", [{"client_id": "nobody"}, {"redirect_uri": "http://localhost:9/other"},
                                   {"redirect_uri": None}, {"code_challenge": None},
                                   {"code_challenge_method": "plain"}, {"response_type": "token"}])

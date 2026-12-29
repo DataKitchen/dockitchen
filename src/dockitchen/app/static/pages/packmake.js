@@ -182,7 +182,7 @@
             var pre = el('pre', 'pk-entry', s.entry);
             out.append(el('b', null, 'Index entry'), pre);
           }
-          if (s.pr) {
+          if (typeof s.pr === 'string' && /^https:\/\/\S+$/.test(s.pr)) {     // a link only to an https page
             var a = el('a', null, s.pr); a.href = s.pr; a.target = '_blank'; a.rel = 'noopener';
             var pp = el('p', null, 'Index pull request: '); pp.append(a); out.append(pp);
           }

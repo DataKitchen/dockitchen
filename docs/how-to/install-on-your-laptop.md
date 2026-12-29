@@ -46,6 +46,14 @@ adds about 5 to 15 minutes. The install line waits, then goes on by itself.
 
 This is the only window your computer shows you during the install.
 
+### On an Intel Mac
+
+DocKitchen needs `cryptography` 51, which ships no ready-built package for Intel Macs (Apple silicon has one). On an
+Intel Mac, uv builds it from source, which takes a few extra minutes. If the build crashes (we have seen `rustc` fail
+once and work on the next try), run the install line again. If it says Rust or OpenSSL is missing, follow
+[cryptography's guide to building on macOS](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos),
+then run the line again.
+
 ### On Windows
 
 The install line puts its own copy of Git in DocKitchen's folder (`%LOCALAPPDATA%\DocKitchen\MinGit`), unless a

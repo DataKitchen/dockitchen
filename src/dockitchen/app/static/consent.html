@@ -44,6 +44,12 @@
   const params = JSON.parse(root.dataset.params);
   const msg = document.getElementById("dk-msg");
   const buttons = root.querySelectorAll("button");
+  // The answer's redirect is the client's registered callback: only the three loopback forms the server accepts
+  // (oauth/redirects.py), checked again here before the browser follows it.
+  function loopback(uri) {
+    return typeof uri === "string" && uri.length <= 4096 &&
+      /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):[1-9][0-9]{0,4}\/[\x21-\x7e]*$/.test(uri) && !/[\\#]/.test(uri);
+  }
   async function decide(decision) {
     msg.textContent = "";
     buttons.forEach((b) => { b.disabled = true; });
@@ -58,7 +64,7 @@
         body: JSON.stringify(Object.assign({}, params, {decision})),
       });
       const data = await response.json().catch(() => ({}));
-      if (response.ok && data.redirect) {
+      if (response.ok && loopback(data.redirect)) {
         location.assign(data.redirect);
         return;
       }

@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime as dt
 import html
 import json
+import re
 from pathlib import Path
 
 from fastapi.responses import HTMLResponse
@@ -21,6 +22,7 @@ from dockitchen.server.oauth import redirects
 
 PAGE = Path(__file__).resolve().parent.parent.parent / "app" / "static" / "consent.html"
 NO_STORE = {"cache-control": "no-store"}
+_SLOT = re.compile(r"\{\{([a-z_]+)\}\}")     # a placeholder in consent.html
 # An unknown client_id: almost always a registration housekeeping deleted (or another instance's), cached by the app.
 CLIENT_GONE = ("This app's registration is gone. In Claude Code, run /mcp and sign in to this server again; if that "
                "brings you back here, remove the server and add it again (claude mcp remove, then claude mcp add).")
@@ -49,10 +51,9 @@ def page(cfg: ServerConfig, *, client, account, params: dict, csrf: str, nonce: 
         "redirect_host": redirects.host_port(params["redirect_uri"]),
         "params": json.dumps(params, separators=(",", ":")),
     }
-    out = PAGE.read_text(encoding="utf-8")
-    for k, v in values.items():
-        out = out.replace("{{" + k + "}}", html.escape(v, quote=True))
-    out = out.replace("{{instance_heading}}", heading)
+    # One pass over the page: a value (the client's own name) holding `{{account}}` stays text, never filled in.
+    fill = {k: html.escape(v, quote=True) for k, v in values.items()} | {"instance_heading": heading}
+    out = _SLOT.sub(lambda m: fill.get(m.group(1), m.group(0)), PAGE.read_text(encoding="utf-8"))
     return HTMLResponse(out, headers=NO_STORE)
 
 

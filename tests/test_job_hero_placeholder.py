@@ -36,3 +36,19 @@ def test_a_step_that_would_not_drop_keeps_the_placeholder(monkeypatch):
     monkeypatch.setattr(jobs, "_drop", lambda root, doc, step: dropped.append(step) or ("busy" if step == "s003" else None))
     monkeypatch.setattr(jobs.jsonout, "warn", lambda text: None)
     assert jobs._drop_added(None, "alpha", {"added_steps": ["s002", "s003"]}, {"s002"}) == []
+
+
+def test_drop_refuses_a_name_that_could_read_as_an_option_or_a_path(monkeypatch, tmp_path):
+    """0.7.3 (Snyk Code: command injection in jobs._drop): the drop runs as an argv list with no shell, and a document or
+    step that is not a plain name never reaches it."""
+    ran = []
+    monkeypatch.setattr(jobs.subprocess, "run", lambda argv, **kw: ran.append((argv, kw)))
+    for doc, step in (("--help", "s002"), ("../x", "s002"), ("a/b", "s002"), ("", "s002"), ("alpha", "--all"),
+                      ("alpha", "s002; rm -rf /"), ("alpha", "seed")):
+        assert "is not a document and step name" in jobs._drop(tmp_path, doc, step)
+    assert ran == []
+    monkeypatch.setattr(jobs.subprocess, "run", lambda argv, **kw: ran.append((argv, kw)) or
+                        type("P", (), {"returncode": 0, "stdout": "{}", "stderr": ""})())
+    assert jobs._drop(tmp_path, "alpha", "s261229120000-pat") is None
+    (argv, kw), = ran
+    assert isinstance(argv, list) and argv[-3:] == ["drop", "alpha", "s261229120000-pat"] and not kw.get("shell")

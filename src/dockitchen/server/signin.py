@@ -71,6 +71,7 @@ WRONG = "the email or password is wrong"
 _STATE_MESSAGE = {"disabled": "this account is disabled"}     # pending answers as WRONG (see signin())
 _SIGNS_IN = ("password", "local")      # methods that sign in with a password; Google accounts sign in with Google
 _NEXT = re.compile(r"/(?![/\\])[\x21-\x7e]*")
+_SLOT = re.compile(r"\{\{([a-z_]+)\}\}")     # a placeholder in signin.html
 GOOGLE_PATH = "/signin/google"
 JOIN_PATH = "/signin/join"
 TOTP_PATH = "/signin/totp"
@@ -183,17 +184,17 @@ def _page(cfg: ServerConfig, *, csrf: str, nonce: str, next_path: str, google: b
         "instance_title": f" ({cfg.instance})" if named else "",
         "error": _ERRORS.get(error, ""),
     }
-    out = PAGE.read_text(encoding="utf-8")
-    for k, v in values.items():
-        out = out.replace("{{" + k + "}}", html.escape(v, quote=True))
     heading = f' <span class="dk-instance">{html.escape(cfg.instance)}</span>' if named else ""
     # The Google link carries the page's `next` (already `safe_next`), so a sign-in that started at
     # `/oauth/authorize` comes back to it from Google's callback as a password sign-in does from `POST /signin`.
     href = GOOGLE_PATH + ("?" + urlencode({"next": next_path}) if next_path != "/" else "")
     button = (f'<p class="dk-alt"><a class="dk-google" href="{html.escape(href, quote=True)}">Sign in with Google</a>'
               '</p>' if google else "")
-    out = (out.replace("{{instance_heading}}", heading).replace("{{google}}", button)
-           .replace("{{join}}", JOIN_FORM if join else ""))
+    # Every value is HTML-escaped; the three HTML parts are built here from escaped values and constants. One pass, so
+    # a value holding `{{join}}` (a `next` may) stays text and is never filled in itself.
+    fill = {k: html.escape(v, quote=True) for k, v in values.items()}
+    fill |= {"instance_heading": heading, "google": button, "join": JOIN_FORM if join else ""}
+    out = _SLOT.sub(lambda m: fill.get(m.group(1), m.group(0)), PAGE.read_text(encoding="utf-8"))
     if cfg.laptop:      # nobody signs in with a password here: the owner has none (server/laptop.py)
         out = out.replace('<form id="dk-signin"', f'<p class="dk-laptop">{LAPTOP_NOTE}</p>\n  <form id="dk-signin" hidden',
                           1)

@@ -27,6 +27,11 @@
     if (text != null) e.textContent = text;
     return e;
   }
+  // A path on this server (one leading "/", not "//" or "/\\", printable ASCII), else null: never a redirect
+  // off-site (signin.safe_next is the server's twin).
+  function sameOrigin(path) {
+    return typeof path === 'string' && /^\/(?![\/\\])[\x21-\x7e]*$/.test(path) ? path : null;
+  }
   function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
   function leftText(seconds) {      // Design call 13: "about N min left" from 90 s, else "about N s left"
     var s = Math.max(1, Math.round(seconds));
@@ -261,7 +266,7 @@
     signOut: function (btn) {
       btn.setAttribute('aria-disabled', 'true');
       api('/signout', { method: 'POST', body: {} }).then(function (r) {
-        window.location.assign((r && typeof r.next === 'string' && r.next.charAt(0) === '/') ? r.next : '/signin');
+        window.location.assign(sameOrigin(r && r.next) || '/signin');
       }, function () { window.location.assign('/signin'); });
     }
   };
