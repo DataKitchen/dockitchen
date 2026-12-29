@@ -34,7 +34,7 @@ ENV_RESPECT = "DOCKITCHEN_RESPECT_CLAIMS"
 DEFAULT_HOURS = 24.0
 MAX_HOURS = 24.0 * 365
 MAX_NOTE = 500
-DOC_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+DOC_RE = re.compile(r"^[a-z0-9][a-z0-9-]*\Z")      # \Z: `$` would let a trailing newline in
 KEYS = ("who", "since", "note", "expires")
 
 

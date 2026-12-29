@@ -46,7 +46,7 @@ from dockitchen.engine.store import latest_document, latest_run
 from dockitchen.engine import memo
 
 MIN_VERSIONS, MAX_VERSIONS = 2, 4
-NAME_RE = re.compile(r"^[a-z0-9-]+$")
+NAME_RE = re.compile(r"^[a-z0-9-]+\Z")      # \Z: `$` would let a trailing newline in
 MAX_NAME = 24       # a version name is a short handle (its slug is <doc>-<name>); the label can be long (2026-12-10)
 STEP_LIKE = re.compile(rf"^({STEP_RE}|seed)$")      # a version name must not read as a step id (checkout takes both)
 PICKS = (None, "human", "judge")

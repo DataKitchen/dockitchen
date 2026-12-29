@@ -31,6 +31,22 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   Do not install from it. `scripts/export_requirements.py` rewrites it, and a test fails when it is out of date.
 - Docs: on an Intel Mac, uv builds `cryptography` from source (no ready-built package), which takes a few minutes;
   the install pages say to run the line again if the build crashes.
+- Added: test coverage. A new `coverage` CI workflow runs the suite with line and branch coverage of `src/dockitchen`
+  (the `dockitchen` processes the tests start included) on every pull request and push to main, puts the totals in
+  the job summary, keeps `coverage.xml`, and fails on a big drop. CONTRIBUTING.md gives the command.
+- Added: property-based fuzz tests (Hypothesis, `tests/fuzz`) for the code that untrusted input reaches: the
+  workspace file, pack and plugin manifests, a server's `config.yaml`, document and path names, MCP tool arguments
+  and the Markdown-to-HTML converter. They run with the suite in under a minute.
+- Fixed (found by the fuzz tests): a document name, comment id, comment target, due date, version name or
+  `plugin new` name with a trailing newline is refused (`$` in their patterns let one through).
+- Fixed (fuzz tests): a workspace file or server config with a mapping key that is a number next to text keys, a
+  `~name` path for an account that does not exist, a NUL in a path, `caps:` that is not a mapping or
+  `trusted_proxies: false` now says what is wrong instead of failing with a traceback. So does a server config that
+  is not valid YAML.
+- Fixed (fuzz tests): a pack's `requires:` or a plugin manifest's `api:` with a number of thousands of digits is
+  refused as malformed instead of failing with a traceback.
+- Fixed (fuzz tests): MCP tool arguments are checked against the schema's item counts and map values before anything
+  runs: `revert` takes at most 200 paragraphs, and `request_publish` settings must be texts.
 
 ## 0.7.2 (2026-12-29)
 

@@ -23,7 +23,7 @@ import dockitchen
 from dockitchen.plugins.registry import KINDS
 
 KIT = Path(__file__).parent / "data" / "plugin_kit"
-NAME_RE = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
+NAME_RE = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z")      # \Z: `$` would let a trailing newline in
 PLACEHOLDER = re.compile(r"\{\{([a-z_]+)\}\}")
 RENAMES = {"_github": ".github", "_gitignore": ".gitignore"}
 DESCRIPTIONS = {

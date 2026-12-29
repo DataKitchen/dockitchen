@@ -53,6 +53,17 @@ fixed release exists and DocKitchen is not exposed, add it to `osv-scanner.toml`
   table and fails on a number over its threshold in `tests/perf/thresholds.yaml`. `--compare old.json` flags what got
   more than 25% slower than an earlier report. The thresholds were set on a developer's Mac with 2 to 3 times the
   headroom; a slower machine sets `DOCKITCHEN_PERF_FACTOR` (CI's weekly `perf` workflow uses 3).
+- **Coverage.** `uv run pytest -n auto --cov=dockitchen --cov-branch --cov-report=term` measures line and branch
+  coverage of `src/dockitchen`, the `dockitchen` commands and servers the tests start in their own processes included
+  (`[tool.coverage]` in `pyproject.toml`). It takes about twice as long as a plain run. CI's `coverage` workflow runs
+  it on every pull request, puts the totals in the job summary, keeps `coverage.xml` as an artifact, and fails when
+  the total drops a couple of points under the measured number.
+- **Fuzz tests** (`tests/fuzz`) are property-based tests ([Hypothesis](https://hypothesis.readthedocs.io/)) of the
+  code that untrusted input reaches: the workspace file, pack and plugin manifests, a server's `config.yaml`, document
+  and path names, MCP tool arguments and the Markdown-to-HTML converter. They run with the suite in under a minute;
+  `HYPOTHESIS_PROFILE=deep uv run pytest tests/fuzz -n auto` tries ten times as many inputs. A failure prints the
+  input that broke it: add it as an `@example`, fix the code, and add a plain regression test
+  (`tests/test_fuzz_found.py`).
 - **MCP tools.** If you change a tool, rebuild its reference page: `uv run python scripts/build_mcp_docs.py`. CI fails
   when `docs/reference/mcp-tools.md` does not match the server's own tool list.
 
