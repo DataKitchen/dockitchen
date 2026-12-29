@@ -191,12 +191,12 @@ names, names a plugin twice, or has a bad range.
 
 To add a plugin: install it into the server's virtualenv, add it to `plugins: allow:`, and restart (the same drain,
 install, restart as an upgrade). With `uv tool install`, install DocKitchen again with the plugin added by `--with`,
-and keep the extras you had. `dockitchen-ghost` is not on PyPI yet, so it comes from the DocKitchen repo:
+and keep the extras you had. For Ghost:
 
 ```sh
 sudo -u dockitchen -H uv tool install --force \
   "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.7.2" \
-  --with "git+https://github.com/DataKitchen/dockitchen@v0.7.2#subdirectory=plugins/dockitchen-ghost"
+  --with dockitchen-ghost
 ```
 
 With a virtualenv per instance: `uv pip install --python /opt/dockitchen/venvs/team <plugin>`. Check what the server
