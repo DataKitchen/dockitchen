@@ -2,6 +2,14 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## Unreleased
+
+- Fixed: `sudo dockitchen serve service install` no longer refuses a `publish.site_repo` that belongs to the service
+  account as "not a git clone" (git's `safe.directory` check refused root's read-only check). When the check does
+  fail, the message carries git's own reason. A system unit now lists `publish.site_repo` in `ReadWritePaths`, so a
+  website publish can commit into the clone under `ProtectSystem=strict`, and the installer warns, with the `chown`
+  to run, when the clone belongs to another account than the one the server runs as.
+
 ## 0.7.1 (2026-12-28)
 
 - Fixed: a reviewer's typo fix (the review box's **Fix a typo…**) must be one paragraph of plain text. Text that would

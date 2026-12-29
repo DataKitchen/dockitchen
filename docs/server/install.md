@@ -257,7 +257,12 @@ next:
 
 The unit runs `<venv>/bin/dockitchen serve --config <file>` as `dockitchen`, reads `/etc/dockitchen/team.env`,
 restarts after a crash (not after a refusal, exit 2), and is hardened: the system is read only except the state folder,
-the workspace and the account's home, and `~/.ssh` stays read only. It refuses a path with a space, a second unit for
+the workspace, the account's home and `publish.site_repo` (a website publish commits into it), and `~/.ssh` stays read
+only. The installer checks `publish.site_repo` as root even though the clone belongs to the service account (git's
+`safe.directory` check does not refuse that read-only check). If the clone belongs to another account, the printed
+`next:` lines include a warning with the `chown -R dockitchen: <clone>` that fixes it: the server runs git there as
+`dockitchen`, and git would refuse a clone it does not own. If it says the folder `is not a git clone`, the message
+carries git's own reason; clone the website repo there as `dockitchen` (`sudo -u dockitchen -H git clone ...`). It refuses a path with a space, a second unit for
 the same instance with another configuration, and a port another installed instance uses. With `--venv DIR` it runs
 the package in that virtualenv instead of the one you ran it from. On `systemctl stop` or `restart` the unit
 (`KillMode=mixed`) sends SIGTERM to the server alone: it stops taking jobs from its queue, waits up to 60 seconds for

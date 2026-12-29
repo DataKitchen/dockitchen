@@ -393,3 +393,23 @@ def test_packs_allow_urls_is_checked_when_the_config_loads(tmp_path):
             load({"allow_urls": bad})
     with pytest.raises(ValueError, match="unknown keys"):
         load({"allow": []})
+
+
+def test_site_repo_owned_by_another_account_still_counts_as_a_clone(tmp_path, monkeypatch):
+    """0.7.2: `sudo dockitchen serve service install` checks a site_repo that belongs to the service account. git's
+    safe.directory check ("dubious ownership") made it look like no clone at all; the read-only check trusts it."""
+    import subprocess
+    repo = tmp_path / "site"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")     # git's own knob: act as if another user owns it
+    base = f"state_dir: {tmp_path}/s\nsingle_user: true\n"
+    config.validate(config.load(ns(write(tmp_path, base + f"publish: {{push: main, site_repo: {repo}}}\n")), {}))
+
+
+def test_site_repo_refusal_says_what_git_said(tmp_path):
+    """When the check fails, the message carries git's own reason, not just "not a git clone"."""
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    base = f"state_dir: {tmp_path}/s\nsingle_user: true\n"
+    with pytest.raises(ValueError, match=r"(?s)is not a git clone.*git says: .*not a git repository"):
+        config.validate(config.load(ns(write(tmp_path, base + f"publish: {{push: main, site_repo: {plain}}}\n")), {}))
