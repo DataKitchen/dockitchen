@@ -1,6 +1,7 @@
 """The 413's drain (middleware.BodyLimit): it reads an oversized body only when that lets the client read the answer.
 Skipped for `Expect: 100-continue` (reading would invite the body) and for a Content-Length past the drain cap (the
-reset would come anyway); capped in bytes and in time."""
+reset would come anyway); capped in bytes and in time. The cap is the path's own limit plus DRAIN_MAX (0.7.2), so a
+body just over a large limit (an image upload's 10 MB) is drained too."""
 from __future__ import annotations
 
 import asyncio
@@ -54,8 +55,15 @@ def test_content_length_past_the_drain_cap_is_not_drained():
     async def receive():
         raise AssertionError("receive must not be called")
 
-    sent = run_413([(b"content-length", str(middleware.DRAIN_MAX + 1).encode())], receive)
+    sent = run_413([(b"content-length", str(middleware.drain_cap(middleware.MAX_BODY) + 1).encode())], receive)
     assert sent[0]["status"] == 413
+
+
+def test_a_body_just_over_the_upload_limit_is_drained():
+    """0.7.2: the cap counts from the path's own limit. It was DRAIN_MAX in all (8 MB), under the upload's 10 MB limit,
+    so no oversized upload was ever drained and a client still sending saw a reset instead of the 413."""
+    assert middleware._worth_draining([(b"content-length", str(middleware.UPLOAD_BODY + 1000).encode())],
+                                      middleware.drain_cap(middleware.UPLOAD_BODY))
 
 
 def test_a_body_within_the_cap_is_drained_before_the_answer():
@@ -78,8 +86,9 @@ def test_drain_stops_at_the_byte_cap():
         reads.append(1)
         return {"type": "http.request", "body": b"x" * (1024 * 1024), "more_body": True}
 
-    asyncio.run(middleware._drain(receive))
-    assert middleware.DRAIN_MAX // (1024 * 1024) <= len(reads) <= middleware.DRAIN_MAX // (1024 * 1024) + 1
+    cap = middleware.drain_cap(middleware.MAX_BODY)
+    asyncio.run(middleware._drain(receive, cap))
+    assert cap // (1024 * 1024) <= len(reads) <= cap // (1024 * 1024) + 1
 
 
 def test_drain_stops_at_the_time_cap(monkeypatch):
@@ -90,5 +99,5 @@ def test_drain_stops_at_the_time_cap(monkeypatch):
         return {"type": "http.request", "body": b"x", "more_body": True}
 
     t = time.monotonic()
-    asyncio.run(middleware._drain(receive))
+    asyncio.run(middleware._drain(receive, middleware.drain_cap(middleware.MAX_BODY)))
     assert 0.25 <= time.monotonic() - t < 0.9
