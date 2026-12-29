@@ -1273,3 +1273,73 @@ def test_stop_jobs_holds_the_git_sync_lock_while_it_stops_a_worker(mk, ws, hooke
     monkeypatch.setattr(jobs, "stop_worker", stop_worker)
     assert ex.stop_jobs(wait_s=0) == [j]
     assert seen == [False]
+
+
+# --- 0.7.2 (T4, the 0.7.1 server review's F1): a settle's cleanup (a lost or paused worker's drops, which wait up to
+# SYNC_WAIT for the clone's git sync lock and run `drop` subprocesses) runs after the row lock is let go, so a push in
+# progress never holds up submit, cancel or a status poll. The lock order stays: the row lock is never taken while
+# waiting for the git lock is part of the same step.
+
+def _git_lock_held_elsewhere(folder):
+    """Hold `folder`'s git sync lock in another thread; (release event, thread)."""
+    import threading
+    from dockitchen import gitsync
+    f = gitsync.lock_file(folder)
+    assert f is not None
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with gitsync.hold(f):
+            held.set()
+            release.wait(60)
+    t = threading.Thread(target=hold, daemon=True)
+    t.start()
+    assert held.wait(10)
+    return release, t
+
+
+@pytest.mark.parametrize("state", ["lost", "paused"])
+def test_a_settle_waits_for_the_git_lock_outside_the_row_lock(mk, ws, monkeypatch, state):
+    import threading
+    ex = mk()
+    j = ex.submit(quick("alpha"))["job"]
+    _half_done(ex, ws, j, state)
+    release, holder = _git_lock_held_elsewhere(jobs._docs_dir(ws.root) / "alpha")
+    entered = threading.Event()
+    real = jobs._sync_lock
+
+    def sync_lock(folder, wait=None):
+        entered.set()
+        return real(folder, wait)
+    monkeypatch.setattr(jobs, "_sync_lock", sync_lock)
+    settle = threading.Thread(target=lambda: ex._settle(strict=True), daemon=True)
+    settle.start()
+    try:
+        assert _row_lock_free(ex, entered)              # the cleanup waits on the git lock; the row lock is free
+        assert status_of(ex, j) == "running"            # the row moves only once its cleanup is done
+    finally:
+        release.set()
+        holder.join(10)
+        settle.join(60)
+    assert not settle.is_alive()
+    assert status_of(ex, j) == "queued"
+    assert jobs._load(ws.root / jobs.DIR / j)["status"] == "queued"
+    if state == "paused":
+        assert pauses(ex)
+
+
+def test_a_cancel_while_a_settle_cleans_up_stays_cancelled(mk, ws, monkeypatch):
+    """A cancel that lands while the deferred cleanup runs wins: the row and job.json both end cancelled, never queued."""
+    ex = mk()
+    j = ex.submit(quick("alpha"))["job"]
+    _half_done(ex, ws, j, "lost")
+    real = ex._rewind
+
+    def rewind(job_id, requeue=True):
+        real(job_id, requeue)
+        with ex.engine.begin() as c:            # the cancel's row transition, as ex.cancel makes it
+            c.execute(text("UPDATE job SET status = 'cancelled' WHERE id = :j"), {"j": j})
+    monkeypatch.setattr(ex, "_rewind", rewind)
+    ex._settle(strict=True)
+    assert status_of(ex, j) == "cancelled"
+    assert jobs._load(ws.root / jobs.DIR / j)["status"] == "cancelled"

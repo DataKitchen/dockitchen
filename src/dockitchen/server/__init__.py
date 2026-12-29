@@ -294,6 +294,7 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         executor.start()
         web.start(app)
+        app.state.mcp_stopping.clear()
         try:
             async with mcp_sessions.run():
                 yield
@@ -313,6 +314,7 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
     app.state.sessionmaker = sessions_of
     app.state.mcp_sessions = mcp_sessions
     app.state.mcp_bearer_limiter = mcp_app.state.bearer_limiter
+    app.state.mcp_stopping = mcp_app.state.stopping      # set: the MCP's open streams end (end_streams)
     app.state.backoff = ratelimit.Backoff()
     app.state.google_endpoints = google.GOOGLE      # tests point it at a fake Google
 
@@ -369,6 +371,19 @@ def install_access_log_filter() -> None:
     access = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, _RedactAccessLog) for f in access.filters):
         access.addFilter(_RedactAccessLog())
+
+
+def end_streams(app) -> None:
+    """A stop begins: end the app's open streams, the live-updates ones (/api/events, each checks twice a second) and
+    the MCP's SSE streams (an MCP client keeps its session's GET stream open), so uvicorn's graceful shutdown does not
+    wait GRACEFUL_SHUTDOWN_S for them."""
+    state = getattr(app, "state", None)
+    web = getattr(state, "web", None)
+    if web is not None:
+        web.stopping.set()
+    mcp_stopping = getattr(state, "mcp_stopping", None)
+    if mcp_stopping is not None:
+        mcp_stopping.set()
 
 
 def uvicorn_config(cfg: config_mod.ServerConfig, app, **over):
@@ -606,12 +621,10 @@ def run(cfg: config_mod.ServerConfig) -> int:
             # uvicorn's own handler while it serves: the executor stops before uvicorn waits for open connections
             # (up to GRACEFUL_SHUTDOWN_S) and before the lifespan and prepare() stop it and then Postgres
             stopping()
-            # and open live-updates streams end now (each checks twice a second), not at the lifespan's stop, which
-            # uvicorn runs only after its wait for open connections: with the web app open, every stop waited the
-            # whole GRACEFUL_SHUTDOWN_S and then cancelled the stream mid-chunk
-            web = getattr(getattr(self.config.app, "state", None), "web", None)
-            if web is not None:
-                web.stopping.set()
+            # and open streams end now, not at the lifespan's stop, which uvicorn runs only after its wait for open
+            # connections: with the web app open, every stop waited the whole GRACEFUL_SHUTDOWN_S and then cancelled
+            # the stream mid-chunk (0.7.1); an MCP client's GET stream ends here too (0.7.2)
+            end_streams(self.config.app)
             super().handle_exit(sig, frame)
 
         async def startup(self, sockets=None) -> None:

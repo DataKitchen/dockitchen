@@ -2,6 +2,16 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## Unreleased
+
+- Fixed: a job's cleanup after its worker was lost or paused (dropping the steps it left half done, which waits for a
+  git push in progress) no longer runs while the server holds its job table lock, so submits, cancels and status polls
+  no longer stall behind a push. A ci run's start waits for the git lock only a short while, and not under that lock.
+- Fixed: a ci run started right as the previous one finished no longer regenerates the commits that run already
+  covered (extra model calls): the start now reads where the last run ended under the job table lock.
+- Fixed: a server stop no longer waits the full graceful wait for an MCP client's open stream: open MCP streams end
+  as soon as the stop begins, like the web app's live updates.
+
 ## 0.7.1 (2026-12-28)
 
 - Fixed: a reviewer's typo fix (the review box's **Fix a typo…**) must be one paragraph of plain text. Text that would

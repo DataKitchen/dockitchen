@@ -31,7 +31,10 @@ import contextvars
 import hashlib
 import json
 import logging
+import threading
 from importlib import resources
+
+import anyio
 
 import mcp.types as types
 from mcp.server.auth.middleware.auth_context import AuthContextMiddleware
@@ -146,32 +149,57 @@ class _Backend(BearerAuthBackend):
 
 
 _keepalive: contextvars.ContextVar[float] = contextvars.ContextVar("dk_mcp_keepalive", default=SSE_KEEPALIVE_S)
+_stopping: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar("dk_mcp_stopping", default=None)
+STOP_POLL_S = 0.1       # how often an open stream checks its app's stopping event
 
 
 class _KeepAliveResponse(EventSourceResponse):
     """The SDK's SSE response with the keep-alive interval of the instance serving this request (`_keepalive`, set by
-    `_PerApp`), so two apps in one process keep their own."""
+    `_PerApp`), so two apps in one process keep their own. It also ends, with a clean end of stream, once its app's
+    stop begins (`_stopping`, which serve's signal handler sets) (0.7.2): uvicorn's graceful shutdown waits for every
+    open connection, and an MCP client keeps its session's GET stream open for good. sse-starlette ends its streams on
+    uvicorn's exit too, but only by patching uvicorn and reading its signal handler; this does not depend on that."""
 
     def __init__(self, *args, **kwargs):
         kwargs.setdefault("ping", _keepalive.get())
         super().__init__(*args, **kwargs)
+        self._dk_stopping = _stopping.get()
+
+    async def _listen_for_exit_signal_with_grace(self) -> None:
+        """sse-starlette's wait for the server's exit (its return ends the stream cleanly), or this app's stop."""
+        stopping = self._dk_stopping
+        if stopping is None:
+            await super()._listen_for_exit_signal_with_grace()
+            return
+        library = super()._listen_for_exit_signal_with_grace
+        async with anyio.create_task_group() as tg:
+            async def server_exit() -> None:
+                await library()
+                tg.cancel_scope.cancel()
+            tg.start_soon(server_exit)
+            while not stopping.is_set():
+                await anyio.sleep(STOP_POLL_S)
+            tg.cancel_scope.cancel()
 
 
 streamable_http.EventSourceResponse = _KeepAliveResponse     # the name the SDK's transport builds its streams with
 
 
 class _PerApp:
-    """Set this instance's keep-alive interval for the request, then hand it on."""
+    """Set this instance's keep-alive interval and stopping event for the request, then hand it on."""
 
-    def __init__(self, app, keepalive_s: float) -> None:
+    def __init__(self, app, keepalive_s: float, stopping: threading.Event | None = None) -> None:
         self.app = app
         self.keepalive_s = keepalive_s
+        self.stopping = stopping
 
     async def __call__(self, scope, receive, send) -> None:
         token = _keepalive.set(self.keepalive_s)
+        stop_token = _stopping.set(self.stopping)
         try:
             await self.app(scope, receive, send)
         finally:
+            _stopping.reset(stop_token)
             _keepalive.reset(token)
 
 
@@ -461,7 +489,7 @@ def build_server(cfg: ServerConfig, executor) -> Server:
 def build(cfg: ServerConfig, verifier: AccessVerifier, executor, *,
           keepalive_s: float = SSE_KEEPALIVE_S) -> tuple[Starlette, StreamableHTTPSessionManager]:
     """The MCP app and its session manager for one instance. `keepalive_s` is the SSE keep-alive interval (tests
-    shorten it); it applies to this app's streams only."""
+    shorten it); it applies to this app's streams only. Setting the app's `state.stopping` ends its open streams."""
     security = TransportSecuritySettings(enable_dns_rebinding_protection=True,
                                          allowed_hosts=sorted(gate.allowed_hosts(cfg)),
                                          allowed_origins=sorted(gate.allowed_origins(cfg)))
@@ -476,7 +504,9 @@ def build(cfg: ServerConfig, verifier: AccessVerifier, executor, *,
                    on_error=_on_auth_error),
         Middleware(AuthContextMiddleware),
     ]
-    stack.insert(0, Middleware(_PerApp, keepalive_s=keepalive_s))
+    stopping = threading.Event()        # set when the server's stop begins: open streams end (`_KeepAliveResponse`)
+    stack.insert(0, Middleware(_PerApp, keepalive_s=keepalive_s, stopping=stopping))
     app = Starlette(routes=routes, middleware=stack)
     app.state.bearer_limiter = limiter
+    app.state.stopping = stopping
     return app, manager
