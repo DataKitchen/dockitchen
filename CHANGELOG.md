@@ -2,6 +2,23 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## Unreleased
+
+- Added: CodeQL scans the Python and the web app's JavaScript on each pull request, each push to `main` and once a
+  week (`.github/workflows/codeql.yml`); results go to the repository's code scanning.
+- Added: OSV-Scanner checks every package `uv.lock` pins against the OSV vulnerability database on each pull request
+  and push to `main` (`.github/workflows/osv-scanner.yml`), and fails on a known vulnerability. `osv-scanner.toml`
+  lists the ones skipped, each with a reason and an expiry: today only Pillow's GHSA-rr9w-vmjp-9cg9 (no fixed
+  release yet; it is in `PIL.ImageMath`, which DocKitchen never uses).
+- Added: ruff now runs the Bandit security rules (`S`) and bugbear (`B`). `ruff.toml` says why each rule it skips is
+  skipped; every other hit was fixed or carries a `# noqa` with its reason. The Sapling AI-score call refuses a
+  `SAPLING_URL` that is not http or https.
+- Added: each file on a GitHub release (wheel, sdist, installers, SBOM, `SHA256SUMS`) has a Sigstore signature
+  bundle, `<file>.sigstore.json`, made by the release workflow's own identity. docs/how-to/verify-a-release.md shows
+  how to check one with `sigstore verify identity`.
+- Changed: every GitHub Action in `.github/workflows` is pinned to a full commit SHA, with its version in a comment;
+  Dependabot keeps the pins current.
+
 ## 0.7.2 (2026-12-29)
 
 - Fixed: `sudo dockitchen serve service install` no longer refuses a `publish.site_repo` that belongs to the service

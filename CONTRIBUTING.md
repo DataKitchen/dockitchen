@@ -33,6 +33,11 @@ uv run pytest -n auto
 
 The tests use a fake model backend: they make no model calls and need no key.
 
+`ruff check` includes the Bandit security rules (`S`) and bugbear (`B`). Fix what it finds; for a false positive,
+put `# noqa: S105 (an env var name)` (the rule and a short reason) on the line. Pull requests also run CodeQL and
+OSV-Scanner (over `uv.lock`). When OSV-Scanner fails, update the package (`uv lock --upgrade-package <name>`); if no
+fixed release exists and DocKitchen is not exposed, add it to `osv-scanner.toml` with a reason and an expiry.
+
 - **Browser tests** (`tests/app`) drive the web app in Chromium. Install it once:
   `uv run playwright install chromium`. Without it, those tests skip and say so.
 - **The example workspace.** A few tests and the `example-site` CI job replay
@@ -139,7 +144,8 @@ Maintainers release from `main`:
 The tag starts `.github/workflows/release.yml`: it checks that the tag, `pyproject.toml` and both installers agree,
 builds the wheel and sdist, publishes them to PyPI through trusted publishing (no token anywhere; the publish action
 attaches a PyPI attestation to each file), and makes a GitHub release with the two installers, a CycloneDX SBOM of
-the locked runtime dependencies and `SHA256SUMS` attached. How a user checks each of these:
+the locked runtime dependencies and `SHA256SUMS` attached, each file with a Sigstore bundle
+(`<file>.sigstore.json`). How a user checks each of these:
 [Verify a release](https://datakitchen.github.io/dockitchen/how-to/verify-a-release/). Running servers are upgraded with
 [Upgrade a server](https://datakitchen.github.io/dockitchen/server/upgrade/).
 
