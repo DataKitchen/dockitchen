@@ -7,6 +7,8 @@
 [![Python](https://img.shields.io/pypi/pyversions/dockitchen)](https://pypi.org/project/dockitchen/)
 [![License](https://img.shields.io/github/license/DataKitchen/dockitchen)](https://github.com/DataKitchen/dockitchen/blob/main/LICENSE)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/DataKitchen/dockitchen/badge)](https://scorecard.dev/viewer/?uri=github.com/DataKitchen/dockitchen)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/19030/badge)](https://www.bestpractices.dev/projects/19030)
+[![CodeQL](https://github.com/DataKitchen/dockitchen/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/DataKitchen/dockitchen/actions/workflows/codeql.yml)
 
 Hand five people the same AI and you get five voices. DocKitchen gives your team one.
 
@@ -89,11 +91,14 @@ from your computer or server, guided by the document's text. See [SECURITY.md](h
 You don't have to take our word for it. Three things you can check yourself:
 
 1. Read the code. All of it is in this repository, under the Apache 2.0 license. Every change comes in as a pull
-   request that is signed off and checked for leaked secrets and risky dependencies.
+   request that is signed off and checked for leaked secrets and risky dependencies. CodeQL, OSV-Scanner, Snyk
+   and ruff's security rules scan the code and its dependencies on every pull request, and fuzz tests hit the input
+   parsers. SECURITY.md lists each check and where to see its results.
 2. Check that what you install is that code. No person uploads a release. A GitHub workflow builds it from a
    signed tag and publishes it to PyPI with no stored token, and PyPI keeps a signature naming the repository and
    workflow that built each file. Each GitHub release also lists the SHA-256 of every file, the installers included,
-   and every package DocKitchen runs with. The installer installs one exact version, never "the newest".
+   and every package DocKitchen runs with. From 0.7.3, every file on a GitHub release also has a Sigstore
+   signature. The installer installs one exact version, never "the newest".
    [Verify a release](https://datakitchen.github.io/dockitchen/how-to/verify-a-release/) shows the commands.
 3. See what it does on your computer. The AI writes and reviews text with no tools, shell or file access, and it
    cannot run code, pick what gets applied, or publish live unless you allow it. It sends no telemetry and talks
@@ -113,7 +118,9 @@ What you still trust:
 - Us, so far. No outside firm has audited DocKitchen yet. Turning off the code questions (`--trust-all`, or
   `code_approval: off` on a server) is your call, and SECURITY.md says what it opens up.
 
-To report a problem, see "Report a vulnerability" in [SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md).
+DocKitchen is built and supported by DataKitchen, the company behind the open source DataOps TestGen and DataOps
+Observability. To report a security problem, see [SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md)
+or email dockitchen@datakitchen.io; we reply within 14 days.
 
 ## What makes it different
 
