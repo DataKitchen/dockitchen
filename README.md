@@ -84,6 +84,37 @@ no crash reports, no update check. It talks only to the places you set up, such 
 publishing destination. A reviewer you give a `web: true` line is the exception: it searches the web and reads pages
 from your computer or server, guided by the document's text. See [SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md).
 
+## Is it safe to install?
+
+You don't have to take our word for it. Three things you can check yourself:
+
+1. Read the code. All of it is in this repository, under the Apache 2.0 license. Every change comes in as a pull
+   request that is signed off and checked for leaked secrets and risky dependencies.
+2. Check that what you install is that code. No person uploads a release. A GitHub workflow builds it from a
+   signed tag and publishes it to PyPI with no stored token, and PyPI keeps a signature naming the repository and
+   workflow that built each file. Each GitHub release also lists the SHA-256 of every file, the installers included,
+   and every package DocKitchen runs with. The installer installs one exact version, never "the newest".
+   [Verify a release](https://datakitchen.github.io/dockitchen/how-to/verify-a-release/) shows the commands.
+3. See what it does on your computer. The AI writes and reviews text with no tools, shell or file access, and it
+   cannot run code, pick what gets applied, or publish live unless you allow it. It sends no telemetry and talks
+   only to the places you set up;
+   `dockitchen audit` lists them. Code that comes with a workspace, template or pack asks before it runs, and asks
+   again when it changes. Shared packs hold text only: reviewers, voices and templates. Each of these promises in
+   [SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md) has a test that fails if it stops
+   being true.
+
+What you still trust:
+
+- The install line. `curl ... | sh` runs a script from this repository's release, and that script installs
+  uv the same way from Astral if you don't have it. Read
+  [install.sh](https://github.com/DataKitchen/dockitchen/blob/main/install/install.sh) first, or skip it:
+  `uv tool install "dockitchen[anthropic,litellm]"` installs the same package from PyPI.
+- Your AI provider. Your text goes to the model you connect, under that provider's terms.
+- Us, so far. No outside firm has audited DocKitchen yet. Turning off the code questions (`--trust-all`, or
+  `code_approval: off` on a server) is your call, and SECURITY.md says what it opens up.
+
+To report a problem, see "Report a vulnerability" in [SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md).
+
 ## What makes it different
 
 - **Templates carry the rules.** A template holds the structure, the house voice, the checks a page must pass and
