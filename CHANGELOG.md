@@ -32,6 +32,9 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   `dockitchen drop`, and a pack's pull request shows as a link only when it is an https address.
 - Added: `requirements.txt`, exported from `uv.lock` for dependency scanners such as Snyk that cannot read `uv.lock`.
   Do not install from it. `scripts/export_requirements.py` rewrites it, and a test fails when it is out of date.
+- Docs: SECURITY.md's new "How we check it" lists every check on the code (CodeQL, OSV-Scanner, ruff's Bandit rules,
+  Snyk, gitleaks, Scorecard, fuzz tests, coverage, pinned actions, Sigstore) and where to see the results. The
+  README adds the OpenSSF Best Practices and CodeQL badges, and its "Is it safe to install?" names the checks.
 - Docs: on an Intel Mac, uv builds `cryptography` from source (no ready-built package), which takes a few minutes;
   the install pages say to run the line again if the build crashes.
 - Added: test coverage. A new `coverage` CI workflow runs the suite with line and branch coverage of `src/dockitchen`

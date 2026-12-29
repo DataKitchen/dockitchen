@@ -40,6 +40,30 @@ DocKitchen reads and writes these places, and no others:
   document, and a keychain key is never written into the environment: the `litellm` backend passes it with the one
   call, so no child process (a step, a `command` destination) inherits it. <!-- claim: keys-not-exported -->
 
+## What the AI can and cannot do
+
+The model writes and reviews text. DocKitchen, not the model, saves what it returns, as a step you can see.
+
+- **It gets no tools by default.** Through Claude Code (`claude -p`) it runs with no tools, no shell and no file
+  access, in an empty temporary folder, so no project memory, skills or MCP servers load. A design review gets
+  read-only access to the image folders it was handed. A reviewer with a `web: true` line gets web search and page
+  reading, and still no files or shell. Through Codex it runs in Codex's read-only sandbox. Through an API key
+  (Anthropic, OpenAI, Gemini) it gets text in and returns text out.
+- **It cannot run code.** Code that comes with a workspace, template or pack asks a person before it runs (see the
+  next section); the model cannot approve it.
+- **It does not choose what gets applied.** Reviewers propose points and a person picks which go into the next
+  version. A loop or replay that would apply points on its own shows its plan and its model calls first, and runs
+  only when a person says go.
+- **Every step is recorded.** Each draft, review and edit is a file and a git commit with who made it, so you can see
+  what changed, go back to any step, or revert one.
+- **Publishing live needs a person, unless you allow agents.** At a terminal you are asked again before a live
+  publish or a live takedown. An AI agent working through the MCP (such as Claude Code) can publish live only when
+  the server allows it; `publish: agents_live: false` limits agents to drafts, and every live publish by an agent is
+  recorded with the person it acted for (see "The server" below). While a human review is open, nobody publishes
+  the post live.
+- **Your text goes to the model's provider.** Each call sends what that step needs (the document, its brief and
+  template, the review prompts, and the pictures for a design review) to the provider you connect, under its terms.
+
 ## Code DocKitchen runs
 
 Code that comes with the workspace asks before it runs: a python step file (the workspace's `steps/` and `actions`
@@ -181,16 +205,55 @@ checks the setup. The container still reaches the network, which the model needs
 needs no model (`dockitchen check-replay`, `dockitchen test`). A dev container works the same way: mount only the
 workspace folder, and set the key with `"remoteEnv": {"ANTHROPIC_API_KEY": "${localEnv:ANTHROPIC_API_KEY}"}`.
 
+## How we check it
+
+These checks run on the code in this repository. Most run on every pull request and every push to `main`; each line
+says where you can see the results.
+
+- CodeQL, GitHub's code scanner, reads the Python and the web app's JavaScript with its `security-extended` queries,
+  on each pull request, each push to `main` and once a week (`.github/workflows/codeql.yml`). Its alerts are in the
+  repository's Security tab, under Code scanning; GitHub shows that list to maintainers, and anyone can see each
+  run on the [CodeQL workflow page](https://github.com/DataKitchen/dockitchen/actions/workflows/codeql.yml).
+- OSV-Scanner checks every package `uv.lock` pins against the [OSV](https://osv.dev/) vulnerability database, on
+  each pull request, each push to `main` and once a week (`.github/workflows/osv-scanner.yml`). A known
+  vulnerability fails the check. `osv-scanner.toml` lists the few it skips, each with its reason and an expiry date.
+  Today that is one: Pillow's GHSA-rr9w-vmjp-9cg9, which has no fixed release yet and sits in `PIL.ImageMath`, which
+  DocKitchen never uses.
+- Ruff runs the Bandit security rules (`S`) and bugbear (`B`) on every pull request, in the `test` job of
+  `.github/workflows/ci.yml`. `ruff.toml` says why each rule it skips is skipped.
+- Snyk Open Source (the dependencies, read from `requirements.txt`) and Snyk Code (the source) check every pull
+  request. We go through each finding: a false positive is marked with the reason, and a real one is fixed. In 0.7.3
+  that fixed open redirects on the sign-in, sign-out and consent pages, placeholder injection on the sign-in and
+  consent pages, and leak-scan patterns that ran slowly on long lines (see the [changelog](CHANGELOG.md)).
+- gitleaks scans the commits each pull request and push adds for leaked secrets, in `.github/workflows/ci.yml`.
+- [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/DataKitchen/dockitchen) scores the repository's
+  practices every week and on each push to `main`; the README badge links to the latest result.
+- Property-based fuzz tests ([Hypothesis](https://hypothesis.readthedocs.io/), `tests/fuzz`) throw generated input
+  at the parsers that untrusted input reaches: the workspace file, pack and plugin manifests, a server's config,
+  document and path names, MCP tool arguments and the Markdown converter. They run with the test suite.
+- The `coverage` workflow (`.github/workflows/coverage.yml`) measures line and branch coverage on every pull request
+  and push to `main`, puts the totals in the job summary, and fails on a big drop.
+- Every GitHub Action the workflows use is pinned to a full commit SHA, and Dependabot keeps the pins current.
+- From 0.7.3, every file on a GitHub release has a Sigstore signature; see "Verify a release" below.
+- DocKitchen holds the [OpenSSF Best Practices passing badge](https://www.bestpractices.dev/projects/19030).
+
+What these checks are not: no outside firm has audited DocKitchen yet, and a pull request does not need a second
+person's review before it merges. The checks above run on every change either way.
+
 ## Verify a release
 
 Each wheel and sdist on PyPI carries a PyPI attestation (a Sigstore signature naming this repository and
-`release.yml`), each GitHub release attaches `SHA256SUMS` and a CycloneDX SBOM, and release tags are signed.
-[Verify a release](docs/how-to/verify-a-release.md) shows how to check each one.
+`release.yml`), each GitHub release attaches `SHA256SUMS` and a CycloneDX SBOM, and release tags are signed. From
+0.7.3, every file on a GitHub release also has a Sigstore signature bundle (`<file>.sigstore.json`) made by the
+release workflow. [Verify a release](docs/how-to/verify-a-release.md) shows how to check each one.
 
 ## Report a vulnerability
 
 Use GitHub's private vulnerability reporting: on the repository `DataKitchen/dockitchen`, open the Security tab and
-choose "Report a vulnerability". Please do not open a public issue for a vulnerability. Include the version
-(`dockitchen --version`), what you did and what happened.
+choose "Report a vulnerability", or email dockitchen@datakitchen.io. Please do not open a public issue for a
+vulnerability. Include the version (`dockitchen --version`), what you did and what happened.
+
+We reply to every security report within 14 days. The first reply says we have it and what happens next; a fix can
+take longer, and we tell you when it ships. Fixed vulnerabilities are named in the [changelog](CHANGELOG.md).
 
 DocKitchen has no stability promise before 1.0, and only the latest release is supported.

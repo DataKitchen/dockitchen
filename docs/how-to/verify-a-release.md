@@ -30,7 +30,7 @@ it yourself.
 From 0.6.0, the [GitHub release](https://github.com/DataKitchen/dockitchen/releases) for each version attaches, next to
 the wheel, the sdist and the two installers:
 
-- `SHA256SUMS`: the SHA-256 of every other file on the release, but the signature bundles. Download the files and
+- `SHA256SUMS`: the SHA-256 of every other file on the release, except the signature bundles. Download the files and
   the list into one folder, then check them:
 
   ```sh
@@ -49,8 +49,11 @@ the wheel, the sdist and the two installers:
 From 0.7.3, every file on the GitHub release (the wheel, the sdist, the two installers, the SBOM and `SHA256SUMS`)
 has a [Sigstore](https://www.sigstore.dev/) signature bundle next to it: `<file>.sigstore.json`. The release workflow
 signs each file with its own GitHub identity, with no key to steal, and the signature is recorded in Sigstore's public
-transparency log. Download a file and its bundle into one folder, then check that this repository's release workflow,
-run for that tag, signed it:
+transparency log. 0.7.3 is the first release with these signature files; for an older release, use the PyPI
+attestation, `SHA256SUMS` and the tag.
+
+Download a file and its bundle into one folder, then check that this repository's release workflow, run for that tag,
+signed it:
 
 ```sh
 uvx sigstore verify identity \
@@ -59,10 +62,11 @@ uvx sigstore verify identity \
   install.sh
 ```
 
-It finds `install.sh.sigstore.json` itself and prints `OK: install.sh`. `python -m sigstore verify identity ...`
-does the same with `pip install sigstore`. A file changed after signing, or signed by any other workflow, repository
-or tag, fails. Several files can go in one command; checking `SHA256SUMS` this way, then the files against it, covers
-them all.
+Put the version you downloaded in the tag at the end of `--cert-identity`. The command finds
+`install.sh.sigstore.json` itself and prints `OK: install.sh`. To use pip instead, `pip install sigstore` and
+run `python -m sigstore verify identity` with the same options. A file changed after signing fails, and so does one
+signed by any other workflow, repository or tag. You can check several files in one command. To cover them all at
+once, check `SHA256SUMS` this way, then check the files against it.
 
 ## The tag
 
@@ -87,6 +91,9 @@ Every pull request and push to `main` also runs, from 0.7.3:
 - Ruff with the Bandit security rules (`S`) and bugbear (`B`), in the `test` job of `.github/workflows/ci.yml`.
   The rules it skips, and why, are in `ruff.toml`.
 - Every action the workflows use is pinned to a full commit SHA; Dependabot keeps the pins current.
+
+[SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md#how-we-check-it) lists every check,
+Snyk, the secret scan, the fuzz tests and coverage included, and where to see the results.
 
 To report a vulnerability, see
 [SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md#report-a-vulnerability).

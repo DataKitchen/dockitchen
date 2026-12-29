@@ -15,6 +15,32 @@ your system's Git (see below).
 Windows is still a preview: the installer and `dockitchen start` pass CI on Windows, but have not yet been checked
 on a real Windows machine.
 
+## Is it safe to install?
+
+You can check it before you run anything:
+
+- Everything DocKitchen runs is public, in
+  [DataKitchen/dockitchen](https://github.com/DataKitchen/dockitchen), under the Apache 2.0 license.
+- A GitHub workflow builds each release from a signed tag; no person uploads it. PyPI
+  keeps a signature naming the repository that built each file, and the GitHub release lists the SHA-256 of every
+  file, the installers included. From 0.7.3, every file on a GitHub release also has a Sigstore signature.
+  [Verify a release](verify-a-release.md) shows the commands.
+- CodeQL, OSV-Scanner, Snyk and ruff's security rules scan the code and its dependencies on every pull request.
+  SECURITY.md lists each check and where to see its results.
+- It sends no telemetry. It talks only to the places you set up. Code from a workspace or pack asks before it
+  runs. [SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md) lists
+  each promise; a test checks every one.
+
+What you still trust: the install line runs a script from the release (and Astral's uv installer, if you don't have
+uv), so read [install.sh](https://github.com/DataKitchen/dockitchen/blob/main/install/install.sh) first if you like,
+or install from PyPI with `uv tool install "dockitchen[anthropic,litellm]"`. Your text goes to the AI provider you
+connect. And no outside firm has audited DocKitchen yet.
+
+DocKitchen is built and supported by DataKitchen, the company behind the open source DataOps TestGen and DataOps
+Observability. To report a security problem, see
+[SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md) or email dockitchen@datakitchen.io; we
+reply within 14 days.
+
 ## 1. Run the install line
 
 Have your AI key ready first, or sign in to Claude Code on this computer. DocKitchen does not run without one.

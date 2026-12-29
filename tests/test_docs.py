@@ -167,7 +167,10 @@ def test_security_policy_names_the_private_report_route():
     text = (ROOT / "SECURITY.md").read_text()
     assert "Report a vulnerability" in text and "DataKitchen/dockitchen" in text
     assert "sandbox" in text and "full privileges" in text
-    assert "@" not in text, "SECURITY.md must not invent an email address"
+    # The one address it may give is the project's own contact (README, SUPPORT.md, pyproject.toml): never invent one
+    import re
+    assert {a.rstrip(".") for a in re.findall(r"[\w.+-]+@[\w-]+\.[\w.-]+", text)} == {"dockitchen@datakitchen.io"}
+    assert "within 14 days" in text
 
 
 def _titled_blocks(text: str) -> dict[str, str]:
