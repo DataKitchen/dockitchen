@@ -1185,9 +1185,16 @@ def _remove_half_runs(root: Path, doc: str, since: float | None) -> None:
                 break
 
 
+_SAFE_DOC = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")      # a document folder's name: never `-...`, `/` or `..`
+
+
 def _drop(root: Path, doc: str, step: str) -> str | None:
     """`dockitchen drop <doc> <step>` as its own command (under auto-sync: its own commit; it inherits the sync lock
-    cancel holds through $DOCKITCHEN_GIT_LOCK, which portable.dockitchen_env sets for it); its error, else None."""
+    cancel holds through $DOCKITCHEN_GIT_LOCK, which portable.dockitchen_env sets for it); its error, else None.
+    The command is an argv list (no shell); a document or step that could read as an option or a path is refused."""
+    from dockitchen.engine.ids import is_step_id
+    if not _SAFE_DOC.fullmatch(doc or "") or not is_step_id(step):
+        return f"{doc!r} {step!r} is not a document and step name"
     env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root)}
     env.pop(PROGRESS_ENV, None)
     p = subprocess.run(portable.dockitchen_cmd("--json", "drop", doc, step), cwd=root,

@@ -75,6 +75,11 @@
   const form = document.getElementById("dk-signin");
   const msg = document.getElementById("dk-msg");
   const button = form.querySelector("button");
+  // Where to go after signing in: only a path on this server, as the server's safe_next (one leading "/", not "//"
+  // or "/\\", printable ASCII, so no scheme and no tab or newline a browser would drop). Anything else goes to "/".
+  function safeNext(next) {
+    return typeof next === "string" && /^\/(?![\/\\])[\x21-\x7e]*$/.test(next) ? next : "/";
+  }
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     msg.textContent = "";
@@ -99,7 +104,7 @@
         return;
       }
       if (response.ok) {
-        location.assign(data.next || "/");
+        location.assign(safeNext(data.next));
         return;
       }
       msg.textContent = data.error || `Sign-in failed (${response.status}).`;
@@ -147,7 +152,7 @@
       });
       const data = await response.json().catch(() => ({}));
       if (response.ok) {
-        location.assign(data.next || "/");
+        location.assign(safeNext(data.next));
         return;
       }
       codeMsg.textContent = data.error || `The code was refused (${response.status}).`;
@@ -195,7 +200,7 @@
         return;
       }
       if (response.ok) {
-        location.assign(data.next || "/");
+        location.assign(safeNext(data.next));
         return;
       }
       pwMsg.textContent = data.error || `The password was refused (${response.status}).`;

@@ -60,6 +60,10 @@ If the host cannot reach GitHub or PyPI, download the wheel elsewhere (from PyPI
 over and install the file instead: `uv tool install ./dockitchen-0.5.3-py3-none-any.whl`. Add extras the same way when
 the server uses an API backend: `uv tool install "dockitchen[anthropic] @ git+https://github.com/DataKitchen/dockitchen@v0.7.2"`.
 
+On an Intel Mac host, uv builds `cryptography` from source (it ships no ready-built package for Intel Macs), so the
+install takes a few minutes longer. If the build crashes, run the same command again; see
+[Install on your laptop](../how-to/install-on-your-laptop.md#on-an-intel-mac).
+
 `uv tool install` puts the package in one virtualenv per account. To run two instances on different releases, give
 each its own virtualenv instead:
 

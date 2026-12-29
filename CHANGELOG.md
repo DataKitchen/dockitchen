@@ -18,6 +18,19 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   how to check one with `sigstore verify identity`.
 - Changed: every GitHub Action in `.github/workflows` is pinned to a full commit SHA, with its version in a comment;
   Dependabot keeps the pins current.
+- Security: the leak scan's email and internal-host patterns now run in linear time. A long line with no match
+  (a minified file in a pack) took 10 to 20 seconds per pattern; the matches are the same.
+- Security: the sign-in page follows `next` only when it is a path on this server (one leading `/`, not `//` or
+  `/\`), checked in the page as well as by the server. Sign-out does the same, and the consent page follows only a
+  loopback callback.
+- Security: the sign-in and consent pages fill their placeholders in one pass, so a `next` or a client name that holds
+  `{{join}}` or `{{account}}` shows as text.
+- Security: a job's cleanup refuses a document or step name that could read as an option or a path before it runs
+  `dockitchen drop`, and a pack's pull request shows as a link only when it is an https address.
+- Added: `requirements.txt`, exported from `uv.lock` for dependency scanners such as Snyk that cannot read `uv.lock`.
+  Do not install from it. `scripts/export_requirements.py` rewrites it, and a test fails when it is out of date.
+- Docs: on an Intel Mac, uv builds `cryptography` from source (no ready-built package), which takes a few minutes;
+  the install pages say to run the line again if the build crashes.
 
 ## 0.7.2 (2026-12-29)
 
