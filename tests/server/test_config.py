@@ -433,6 +433,9 @@ def test_serve_does_not_trust_a_clone_git_calls_dubious(tmp_path, monkeypatch):
     repo = tmp_path / "site"
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    # A machine-wide `safe.directory = *` (GitHub's runners have one) would trust every clone: read no git config
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setattr(os, "geteuid", lambda: 4242, raising=False)
     monkeypatch.setattr(config, "_owner_uid", lambda p: 4242)
     base = f"state_dir: {tmp_path}/s\nsingle_user: true\n"

@@ -36,7 +36,7 @@ def _run(root: Path, *args: str) -> subprocess.CompletedProcess:
 
 
 def _snapshot(root: Path) -> dict[str, str]:
-    return {str(p.relative_to(root)): p.read_bytes().decode("utf-8", "replace") for p in sorted(root.rglob("*")) if p.is_file()}
+    return {p.relative_to(root).as_posix(): p.read_bytes().decode("utf-8", "replace") for p in sorted(root.rglob("*")) if p.is_file()}
 
 
 def test_bump_changes_the_release_strings_only(tmp_path):
