@@ -3465,8 +3465,13 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (!d || !d.nodes || !d.nodes.length) return;
     const first = !D || !D.nodes || !D.nodes.length;
     D = d; window.DK_WAKE_CHANNEL = d.wake_channel || window.DK_WAKE_CHANNEL || ''; window.DK_WAKE_OWNER = d.wake_owner || ''; if (first) { appRestore(); document.documentElement.classList.remove('dk-empty'); } dropGone(); keepLocal();
+    const ae = document.activeElement, focused = ae && ae.classList && ae.classList.contains('card') && world.contains(ae) ? ae.dataset.id : null;
     world.querySelectorAll('.card, .frame, .scis, .foldbtn, .lanebtn').forEach((x) => x.remove()); svg.replaceChildren();
     initCollapsed(); initLoops(); const keep = cur && cur.n.id; build(); badges(); stepStrip(); storyPanel();
+    if (focused) {              // 0.7.2: the redraw keeps keyboard focus on the same box (an Enter then still opens it)
+      const c = [...world.querySelectorAll('.card')].find((x) => x.dataset.id === focused);
+      if (c) c.focus({ preventScroll: true });
+    }
     const o = (HOST && HOST.openOn) || {}, moved = (o.step || '') + '/' + (o.panel || '') !== LASTOPEN;
     const n = keep && D.nodes.find((x) => x.id === keep);
     if (editing()) pendingShow = !!n;           // typing in the panel: the text stays; it redraws when you leave it

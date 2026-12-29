@@ -318,6 +318,12 @@ def test_redraft_bar_is_off_while_someone_else_claims_the_document(page, vproc, 
         go.wait_for()
         f.locator("#dk-notesbar .dknb-said", has_text="sam is working on this document.").wait_for()
         assert go.is_disabled()
+        # 0.7.2 (a CI flake): a live refresh redraws the bar (the claim file's own doc event does, a moment later). The
+        # new bar is off, and says whose claim, at once: not on until its own claims answer lands
+        assert f.evaluate("""() => DKCanvas.refresh().then(() => {
+            const b = document.querySelector('#dk-notesbar');
+            return [b.querySelector('button.dknb-redraft').disabled, b.querySelector('.dknb-said').textContent]; })""") \
+            == [True, "sam is working on this document."]
     finally:
         claim.unlink()
 

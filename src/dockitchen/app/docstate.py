@@ -261,6 +261,19 @@ def list_keys(doc: str) -> dict:
         return dict(BROKEN_KEYS)
 
 
+def unpublish_choices(doc: str) -> list[dict]:
+    """`unpublish.choices(doc)`, what a Documents row's Unpublish offers, kept like a state (0.7.2): it reads the
+    document's published.json and template snapshot and the workspace's destinations, all in the signature. It was
+    most of a warm whole listing's time (every published row read every destination file again). Never raises: a
+    row that cannot say offers no Unpublish."""
+    from dockitchen import unpublish
+    try:
+        with memo.scope():
+            return _cached("unpublish", doc, None, None, lambda: unpublish.choices(doc), copy.deepcopy)
+    except Exception:  # noqa: BLE001 - the listing still lists
+        return []
+
+
 BROKEN_KEYS = {"changed_at": None, "template": None, "published": False, "broken": True}
 
 

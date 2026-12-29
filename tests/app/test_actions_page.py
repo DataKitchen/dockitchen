@@ -304,6 +304,20 @@ def test_picks_switch_then_rebuild_n_picks(page, bproc, bws):
     assert f.evaluate("() => [...document.querySelectorAll('#insp .swtoggle input')].every((i) => i.disabled)")
 
 
+def test_a_live_redraw_keeps_keyboard_focus_on_its_box(page, bproc, bws):
+    """0.7.2: a live refresh (a doc event, which may land any time after a job) redraws every box; a box that had
+    keyboard focus keeps it, so an Enter pressed after the redraw still opens it (CI flake: the picks box never
+    opened in test_picks_switch_then_rebuild_n_picks)."""
+    f = open_settled(page, bproc, f"/docs/{bws.docs_by_state['waiting-picks']}")
+    f.evaluate("() => { const b = document.getElementById('histbtn'); if (!b.hidden && b.getAttribute('aria-pressed') === 'true') b.click(); }")
+    f.evaluate("() => [...document.querySelectorAll('.card')].find((c) => !c.dataset.id.endsWith('-pick')).click()")
+    f.focus('.card[data-id$="-pick"]')
+    f.evaluate("() => DKCanvas.refresh()")                          # the redraw lands between the focus and the key
+    assert f.evaluate("() => document.activeElement.matches('.card[data-id$=\"-pick\"]')")
+    page.keyboard.press("Enter")
+    f.wait_for_function("() => (DKCanvas.current().node || '').endsWith('-pick')")
+
+
 def _open_picks(page):
     """The meta-reviewer's box, its history unfolded, opened with the keyboard (the open panel covers the card)."""
     f = canvas(page)

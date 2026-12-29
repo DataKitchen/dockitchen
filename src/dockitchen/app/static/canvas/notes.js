@@ -64,6 +64,7 @@
     if (c) face(c);
   }
 
+  var heldBy = { doc: null, who: '' }, barSeq = 0;      // the newest claims answer (bar)
   function bar() {
     var old = document.getElementById('dk-notesbar');
     if (!D || !D.notes || !D.notes.changed) { if (old) old.remove(); return; }
@@ -76,7 +77,10 @@
     if (h && h.can && h.can('redraft')) {
       var go = mk('button', 'dknb-redraft', 'Redraft'); go.type = 'button';
       var said = mk('span', 'dknb-said'); said.setAttribute('role', 'status');
-      var held = '';          // who else is working on the document (their claim), '' when no one
+      // who else is working on the document (their claim), '' when no one. 0.7.2: a redraw (every live refresh) starts
+      // from the last answer, so Redraft never shows on, and the claim line never blinks off, until the claims answer
+      var held = heldBy.doc === D.doc ? heldBy.who : '', seq = ++barSeq;
+      if (held) { go.disabled = true; go.dataset.claimed = held; said.textContent = held + ' is working on this document.'; }
       go.addEventListener('click', function () {
         go.disabled = true; said.textContent = '';
         h.act('redraft', {}).then(function (r) { said.textContent = (r && r.message) || ''; },
@@ -86,9 +90,13 @@
       if (h.can('claims')) {      // someone else's claim: Redraft is off, and says whose (the server refuses it too)
         h.act('claims', {}).then(function (r) {
           var c = ((r && r.claims) || []).filter(function (x) { return x && x.doc === D.doc && !x.expired; })[0];
-          if (c && c.who && c.who !== h.user) {
-            held = c.who; go.disabled = true; go.dataset.claimed = held;
+          var who = c && c.who && c.who !== h.user ? c.who : '';
+          if (seq === barSeq) heldBy = { doc: D.doc, who: who };      // an older bar's late answer is not the newest
+          if (who) {
+            held = who; go.disabled = true; go.dataset.claimed = held;
             said.textContent = held + ' is working on this document.';
+          } else if (held) {     // the claim this bar started from has ended
+            held = ''; go.disabled = false; delete go.dataset.claimed; said.textContent = '';
           }
         }, function () { /* no claim line: the server decides */ });
       }
