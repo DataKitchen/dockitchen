@@ -132,7 +132,7 @@ def render_systemd(cfg: config_mod.ServerConfig, venv: Path, config: Path, *, ac
     if account and home is None:
         import pwd          # POSIX only; a service is installed on Linux
         home = Path(pwd.getpwnam(account).pw_dir)
-    for p in (venv, config, cfg.state_dir, cfg.workspace):
+    for p in (venv, config, cfg.state_dir, cfg.workspace, *([cfg.publish.site_repo] if cfg.publish.site_repo else [])):
         if re.search(r"\s", str(p)):
             raise ServiceError(f"{p}: a path with a space cannot go in a systemd unit; use another path")
     lines = ["[Unit]", f"Description=DocKitchen server ({cfg.instance})",
@@ -150,6 +150,9 @@ def render_systemd(cfg: config_mod.ServerConfig, venv: Path, config: Path, *, ac
     if account:
         protect = "read-only" if _under_home(venv, config, cfg.state_dir, cfg.workspace, home) else "yes"
         writable = list(dict.fromkeys(str(p) for p in (cfg.state_dir, cfg.workspace, home)))
+        site = cfg.publish.site_repo.expanduser() if cfg.publish.site_repo else None
+        if site is not None and str(site) not in writable:     # 0.7.2: a website publish commits into the clone
+            writable.append(str(site) if site.exists() else f"-{site}")     # "-": a missing one does not fail the unit
         lines += ["NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectSystem=strict", f"ProtectHome={protect}",
                   f"ReadWritePaths={' '.join(writable)}",
                   f"ReadOnlyPaths=-{home}/.ssh"]       # the deploy key and authorized_keys stay read-only
@@ -231,6 +234,29 @@ def _make_owned(path: Path, roots: tuple[Path, ...], uid: int, gid: int, created
             created.append(d)
 
 
+def _owner_uid(path: Path) -> int:
+    return path.stat().st_uid
+
+
+def _site_repo_owner_note(cfg: config_mod.ServerConfig, account: str, uid: int) -> list[str]:
+    """0.7.2: the server runs git in publish.site_repo as `account`; a clone that belongs to someone else trips git's
+    safe.directory check there ("dubious ownership") at the first publish. Say so, and what to run, at install."""
+    site = cfg.publish.site_repo.expanduser() if cfg.publish.site_repo else None
+    try:
+        owner = _owner_uid(site) if site is not None else uid
+    except OSError:
+        return []
+    if owner == uid:
+        return []
+    try:
+        import pwd
+        name = pwd.getpwuid(owner).pw_name
+    except (ImportError, KeyError):
+        name = f"uid {owner}"
+    return [f"# warning: publish.site_repo {site} belongs to {name}, not to {account}, which the server runs as: "
+            f"git would refuse it there. Fix: chown -R {account}: {site}"]
+
+
 def _refuse_home(home: str, account: str) -> None:
     if (not home or not os.path.isabs(home) or os.path.normpath(home) != home or home in ("/", "/nonexistent")
             or Path(home).parent == Path("/")):
@@ -298,6 +324,7 @@ def install(config: Path, venv: Path | None = None, *, system: bool = False, acc
         nxt = [f"launchctl bootstrap gui/$(id -u) {path}"]
     elif system:
         nxt = [f"# created, owned by {account}: {p}" for p in created]
+        nxt += _site_repo_owner_note(cfg, account, entry.pw_uid)
         if not env_file(cfg.instance).exists():
             nxt += [f"install -d -m 0750 -o root -g {account} {ENV_DIR}",
                     f"install -m 0640 -o root -g {account} /dev/null {env_file(cfg.instance)}   "

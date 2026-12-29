@@ -33,6 +33,12 @@ The first time, it makes a home folder: `--home`, else `$DOCKITCHEN_HOME`, else 
 - `server.yaml` (mode 0600): a `laptop: true` server for one person on `127.0.0.1`, `code_approval: ask`, and a
   $10 monthly API budget.
 
+It never mixes its files into a folder that already holds something else: a home folder with other files and no
+`server.yaml` of its own, or with a server's configuration, is refused (exit 2) with the folder's name, and nothing is
+written. On macOS and Windows `~/DocKitchen` and `~/dockitchen` are the same folder, so a computer that also runs a
+server from `~/dockitchen` (say `~/dockitchen/personal`) needs another home: `dockitchen start --home
+~/DocKitchen-laptop`, or set `DOCKITCHEN_HOME`.
+
 Every time, it starts `dockitchen serve --config server.yaml`, waits until it answers, and prints:
 
 ```

@@ -297,3 +297,44 @@ def test_refuses_a_home_it_should_not_create(tmp_path, units, monkeypatch, capsy
     assert install(cfg, _venv(tmp_path), "--system", "--user", "x") == 2
     assert "home" in capsys.readouterr().err
     assert not units.exists() and not (tmp_path / "team-state").exists()
+
+
+# ---- 0.7.2: a site_repo that belongs to the service account, installed by root
+
+def _site(tmp_path: Path) -> Path:
+    import subprocess
+    repo = tmp_path / "datakitchen-website"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    return repo
+
+
+def test_system_install_accepts_a_site_repo_owned_by_the_service_account(tmp_path, units, monkeypatch, capsys):
+    """Seen on a team server: root runs the install, the clone belongs to `dockitchen`, and git's safe.directory
+    check made it look like no clone ("not a git clone"). Simulated with git's own different-owner knob."""
+    repo = _site(tmp_path)
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    _as_account(monkeypatch, tmp_path / "acct-home")
+    cfg = _config(tmp_path, "team", 8766, publish={"push": "main", "site_repo": str(repo)})
+    assert install(cfg, _venv(tmp_path), "--system", "--user", "x") == 0, capsys.readouterr().err
+    text = (units / "dockitchen-team.service").read_text()
+    assert str(repo) in _rw(text)       # a publish commits into the clone: ProtectSystem=strict must not hide it
+    assert "KillMode=mixed" in text.splitlines() and f"TimeoutStopSec={service.TIMEOUT_STOP_S}" in text.splitlines()
+
+
+def test_system_install_warns_when_the_site_repo_belongs_to_someone_else(tmp_path, units, monkeypatch, capsys):
+    """A clone that is not the service account's: the server's own git would refuse it, so say so and how to fix."""
+    repo = _site(tmp_path)
+    _as_account(monkeypatch, tmp_path / "acct-home")
+    monkeypatch.setattr(service, "_owner_uid", lambda p: os.getuid() + 12345)
+    cfg = _config(tmp_path, "team", 8766, publish={"push": "main", "site_repo": str(repo)})
+    assert install(cfg, _venv(tmp_path), "--system", "--user", "x") == 0
+    out = capsys.readouterr().out
+    assert f"publish.site_repo {repo}" in out and "not to x" in out and f"chown -R x: {repo}" in out
+
+
+def test_site_repo_not_in_unit_when_unset(tmp_path, units, monkeypatch):
+    home = tmp_path / "acct-home"
+    _as_account(monkeypatch, home)
+    assert install(_config(tmp_path, "team", 8766), _venv(tmp_path), "--system", "--user", "x") == 0
+    assert _rw((units / "dockitchen-team.service").read_text()) == [f"{tmp_path}/team-state", f"{tmp_path}/team-ws",
+                                                                    str(home)]
