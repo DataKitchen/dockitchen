@@ -47,6 +47,11 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   refused as malformed instead of failing with a traceback.
 - Fixed (fuzz tests): MCP tool arguments are checked against the schema's item counts and map values before anything
   runs: `revert` takes at most 200 paragraphs, and `request_publish` settings must be texts.
+- Fixed: on Windows, the New page's helper (questions, angles, template suggestions) could stop with "There is no
+  helper job" while its job was running: a status poll that came as the worker rewrote the job's record read it as
+  missing. It now tries again, as the rest of the job code does.
+- Fixed: the site preview could answer "no such page" for a page that was there, when a rebuild finished its swap
+  between the preview's two looks at the folder.
 
 ## 0.7.2 (2026-12-29)
 

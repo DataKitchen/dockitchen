@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from .browser import app_server, open_app
+from .browser import app_server, open_app, wait_for_async
 from .compare import SHOTS, set_viewport
 from .http import get, post
 from .test_settings_page import make_ws
@@ -154,7 +154,7 @@ def test_welcome_dismissed_stays_off(page, proc, _chromium):
     page.check("#dk-welcome-off")
     page.click("#dk-welcome-close")
     closed(page)
-    page.wait_for_function("() => fetch('/api/workspace').then(r => r.json()).then(w => !w.welcome)")
+    wait_for_async(page, "() => fetch('/api/workspace').then(r => r.json()).then(w => !w.welcome)")
     assert welcome(proc) is False
     assert reload(page) == "off" and page.locator(DLG + "[open]").count() == 0
     other = _chromium.new_context(viewport={"width": 1440, "height": 800})       # another browser: signs in afresh
@@ -178,7 +178,7 @@ def test_welcome_start_goes_to_new(page, proc):
     page.check("#dk-welcome-off")
     page.click("#dk-welcome-start")
     page.wait_for_function("() => location.pathname === '/new'")
-    page.wait_for_function("() => fetch('/api/workspace').then(r => r.json()).then(w => !w.welcome)")
+    wait_for_async(page, "() => fetch('/api/workspace').then(r => r.json()).then(w => !w.welcome)")
 
 
 def test_instructions_can_reopen_welcome(page, proc):
@@ -198,5 +198,5 @@ def test_instructions_can_reopen_welcome(page, proc):
     page.uncheck("#dk-welcome-off")                        # unticked: it shows again at the next load
     page.keyboard.press("Escape")
     closed(page)
-    page.wait_for_function("() => fetch('/api/workspace').then(r => r.json()).then(w => w.welcome)")
+    wait_for_async(page, "() => fetch('/api/workspace').then(r => r.json()).then(w => w.welcome)")
     assert reload(page) == "shown"

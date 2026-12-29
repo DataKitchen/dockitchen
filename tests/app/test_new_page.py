@@ -208,7 +208,9 @@ def test_think_job_runs_and_its_result_reads(ws, app):
         assert r.status == 200, r.text
         job = r.json()["job"]
         for _ in range(300):
-            got = get(app, f"/api/new/think/{job}").json()
+            r = get(app, f"/api/new/think/{job}")
+            assert r.status == 200, r.text
+            got = r.json()
             if got["status"] not in ("queued", "running"):
                 break
             time.sleep(0.1)

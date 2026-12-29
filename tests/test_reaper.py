@@ -83,7 +83,7 @@ def test_a_run_that_fails_or_times_out_leaves_no_server(tmp_path, name, args):
     pid = int((tmp_path / "out" / "pid").read_text())
     try:
         assert r.returncode == 1, r.stdout + r.stderr
-        assert "stopped what the tests left running" in r.stdout, r.stdout
+        assert "stopped what the tests left running" in r.stdout, r.stdout + r.stderr      # stderr: a timeout's stacks
         assert reaper.wait_gone([pid]), _left(tmp_path)
         assert not _left(tmp_path), _left(tmp_path)
     finally:

@@ -470,7 +470,10 @@ def _site_file(out: Path, rel: str):
         found = preview_file(out, rel)
         if found is not None or (before is not None and ident() == before):
             return found
-        if before is None and not swapping(out):    # no site at all, and no build swapping one in: no wait
+        # no site at all, and no build swapping one in: no wait. The folder is looked for once more after `swapping`:
+        # a swap that ended between the first look and `swapping` (the old folder already removed) left a site there
+        # that the first look missed, and that was a "no such page" for a page that was there (0.7.3)
+        if before is None and not swapping(out) and ident() is None:
             return None
         time.sleep(0.005)
     return None

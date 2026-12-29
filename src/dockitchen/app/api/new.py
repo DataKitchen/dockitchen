@@ -96,7 +96,9 @@ def think_result(req: Request) -> dict:
     job_id = req.params["job"]
     root = bridge.root()
     try:
-        rec = json.loads((root / jobs.DIR / job_id / "job.json").read_text(encoding="utf-8"))
+        # jobs._read, not a plain read: on Windows an open in the moment the worker rewrites job.json is refused,
+        # and the poll answered 404 "no helper job" for a job that was running (0.7.3)
+        rec = jobs._read(root / jobs.DIR / job_id / "job.json")
     except (OSError, ValueError):
         rec = None
     if not isinstance(rec, dict) or rec.get("tool") != "think" or not _mine(rec):
