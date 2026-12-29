@@ -81,15 +81,20 @@ def site_key(publisher: str, settings: dict) -> str:
     return f"{publisher}:{site}".rstrip(":")
 
 
-def destination(doc: str, target: str) -> tuple[dict, str, dict]:
-    """(the destination file, its publisher, its settings for `doc`: the file's, then the document's template's)."""
+_READ = object()
+
+
+def destination(doc: str, target: str, snap=_READ) -> tuple[dict, str, dict]:
+    """(the destination file, its publisher, its settings for `doc`: the file's, then the document's template's).
+    `snap`: the document's template snapshot when the caller has read it already (None: it has none)."""
     from dockitchen.engine import templates_lib as tl
     d = tl.load_destination(target)
     settings = dict(d.get("settings") or {})
-    try:
-        snap = tl.read_snapshot(doc)
-    except Exception:  # noqa: BLE001 - no snapshot: the file's settings
-        snap = None
+    if snap is _READ:
+        try:
+            snap = tl.read_snapshot(doc)
+        except Exception:  # noqa: BLE001 - no snapshot: the file's settings
+            snap = None
     for s in (snap.destinations if snap is not None else []):
         if s.get("name") == target:
             settings = dict(s.get("settings") or settings)
@@ -182,6 +187,9 @@ def choices(doc: str) -> list[dict]:
         return []
     try:
         snap = tl.read_snapshot(doc)
+    except Exception:  # noqa: BLE001 - no snapshot: each destination file's own settings
+        snap = None
+    try:
         mine = [d["name"] for d in (snap.destinations if snap is not None else [])]
     except Exception:  # noqa: BLE001
         mine = []
@@ -189,7 +197,7 @@ def choices(doc: str) -> list[dict]:
     out, seen = [], set()
     for name in dict.fromkeys([n for n in mine if n in names] + list(names)):
         try:
-            d, publisher, settings = destination(doc, name)
+            d, publisher, settings = destination(doc, name, snap)     # the snapshot read once, not per destination
         except Exception:  # noqa: BLE001 - a destination file that does not read offers nothing
             continue
         found = [(k, r) for k, r in entries(doc, name, publisher, settings, recs) if k not in seen]

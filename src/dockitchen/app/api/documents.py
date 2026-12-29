@@ -163,11 +163,7 @@ def documents(req: Request) -> dict:
 
 
 def _unpublish_choices(doc: str) -> list[dict]:
-    from dockitchen import unpublish
-    try:
-        return unpublish.choices(doc)
-    except Exception:  # noqa: BLE001 - a row that cannot say offers no Unpublish; the listing still lists
-        return []
+    return docstate.unpublish_choices(doc)      # kept per document like its state (0.7.2); never raises
 
 
 def _has_publish_record(doc: str) -> bool:

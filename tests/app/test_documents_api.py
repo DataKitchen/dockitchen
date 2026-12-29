@@ -359,3 +359,32 @@ def test_a_hand_edit_shows_once_the_watcher_sees_it(app, ws, monkeypatch):
         assert row["published"] is None and row["unpublish"] == []
     finally:
         shutil.rmtree(ws.root / "docs" / "hand-edit")
+
+
+def test_unpublish_choices_are_kept_until_the_document_changes(app, ws, unpublished, monkeypatch):
+    """0.7.2: a row's Unpublish choices are kept like its state (they were most of a warm whole listing), and a change
+    to the document's published.json (an unpublish, a publish) is seen on the next call."""
+    import json
+    from dockitchen import unpublish
+    from dockitchen.app import docstate
+    monkeypatch.setattr(docstate, "RACY_NS", 0)        # keep values of files written a moment ago
+    asked = []
+    real = unpublish.choices
+    monkeypatch.setattr(unpublish, "choices", lambda doc: asked.append(doc) or real(doc))
+    docstate.clear_cache()
+    first = docstate.unpublish_choices(unpublished)
+    assert docstate.unpublish_choices(unpublished) == first and asked == [unpublished]
+    f = ws.root / "docs" / unpublished / "published.json"
+    recs = json.loads(f.read_text())
+    f.write_text(json.dumps({k: {kk: vv for kk, vv in v.items() if kk != "unpublished"} for k, v in recs.items()}))
+    docstate.changed()                                 # what serve's watcher does on a hand edit
+    docstate.unpublish_choices(unpublished)
+    assert asked == [unpublished, unpublished]
+
+
+def test_unpublish_choices_never_raise(app, monkeypatch):
+    from dockitchen import unpublish
+    from dockitchen.app import docstate
+    docstate.clear_cache()
+    monkeypatch.setattr(unpublish, "choices", lambda doc: 1 / 0)
+    assert docstate.unpublish_choices("published") == []
