@@ -18,12 +18,12 @@
   var dlg = null, box = null, before = null, stored = false;     // stored: the account's "don't show" as last known
 
   var STEPS = [
-    ['Pick a template.', ' It sets the voice, the shape, the reviewers and where the piece gets published.'],
+    ['Pick a template.', ' It sets the voice, the shape, the reviewers and where the piece gets published. For more templates and reviewers, open Settings, then Browse packs.'],
     ['Write your notes.', ' A working title and whatever you know: the point, the reader, links, a rough outline. Think and Examples help if you\'re stuck.'],
     ['Draft it.', ' With reviewers on, DocKitchen drafts it, has the reviewers read it and applies the points worth taking, so you get a reviewed first version. You see how many model calls it will make before anything runs.'],
     ['Steer it', ' on the canvas: comment on a paragraph, switch which review points are applied, edit by hand, or try another version.'],
     ['See what changed', ' in each step, and take back any change you don\'t want.'],
-    ['Publish', ' to the template\'s destination when it\'s ready.']
+    ['Ask and publish.', ' On a team server, ask a teammate to review it first. Then publish to the template\'s destination: a page, WordPress, or Ghost with its plugin.']
   ];
 
   function lead(b, rest) {
@@ -130,7 +130,7 @@
   }
 
   function check() {
-    DK.api('/api/workspace').then(function (w) {
+    DK.workspace().then(function (w) {        // the page load's one answer (core.js), not a second fetch
       stored = !(w && w.welcome);
       document.documentElement.dataset.dkWelcome = stored ? 'off' : 'shown';
       if (!stored) open();

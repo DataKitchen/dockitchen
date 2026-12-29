@@ -26,7 +26,8 @@ from dockitchen.server.busy import Busy
 pytestmark = pytest.mark.skipif(portable.WINDOWS, reason="POSIX process groups")
 
 # In a worker or a job's call (a sitecustomize on PYTHONPATH, which conftest hands workers): JOB_TEST_BLOCK_DIR makes the
-# model call start a helper in a session of its own and wait forever (a file named for the call's pid holds the helper's);
+# model call start a helper in a session of its own and wait forever (a file named for the call's pid holds the helper's),
+# or until the file JOB_TEST_RELEASE exists (then the call fails);
 # JOB_TEST_DUMP dumps the worker's environment.
 HOOK = """import os, sys
 dump = os.environ.get("JOB_TEST_DUMP")
@@ -41,8 +42,11 @@ if d and sys.argv[1:3] == ["--json", "run"]:
         helper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], start_new_session=True)
         with open(os.path.join(d, str(os.getpid())), "w") as f:
             f.write(str(helper.pid))
-        while True:
+        release = os.environ.get("JOB_TEST_RELEASE")
+        while not (release and os.path.exists(release)):
             time.sleep(0.05)
+        os.kill(helper.pid, 9)
+        raise RuntimeError("released")
     fake.FakeBackend.complete = complete
 """
 
@@ -972,3 +976,300 @@ def test_publish_env_marks_a_person_only_from_the_jobs_flag(mk):
     assert ex._publish_env({"tool": "publish", "person": True}, app)[live_gate.ENV] == "1"
     assert ex._publish_env({"tool": "unpublish", "person": True}, ME)[live_gate.ENV] == "1"
     assert live_gate.ENV not in ex._publish_env({"tool": "rebuild", "person": True}, app)
+
+
+# ---- 0.7.1: nothing slow runs under the row lock (the 0.6.2 review: "executor.view settles under the global lock while
+# alerts are sent"). A settle or a cancel only changes rows under `_lock`; what it tells (alerts, the page's event, a ci
+# job's announcement and worktree prune, the matching job) runs once the lock is let go, so a slow notify receiver or a
+# git sync lock held by a push never holds up submit, cancel, claim or a status poll.
+
+def _slow(ex, monkeypatch, name):
+    """Make `ex.<name>` block until released; (entered, release)."""
+    import threading
+    entered, release = threading.Event(), threading.Event()
+
+    def slow(*a, **k):
+        entered.set()
+        release.wait(30)
+    monkeypatch.setattr(ex, name, slow)
+    return entered, release
+
+
+def _row_lock_free(ex, entered) -> bool:
+    """While the slow hook is blocked, another row transition (report_lost takes the row lock) still completes."""
+    import threading
+    assert entered.wait(60), "the hook was never called"
+    t = threading.Thread(target=ex.report_lost, args=("nobody",), daemon=True)
+    t.start()
+    t.join(3)
+    return not t.is_alive()
+
+
+def _ended_on_disk(ex, job_id, timeout=60):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if jobs.status(job_id, ex.root)["status"] in ("done", "failed"):
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"job {job_id} did not end")
+
+
+def test_a_status_poll_settles_and_alerts_outside_the_row_lock(mk, monkeypatch):
+    import threading
+    ex = mk()
+    entered, release = _slow(ex, monkeypatch, "_alert")
+    j = ex.submit(quick("nosuchdoc"))["job"]
+    ex.tick()                                   # claims and starts it; the status of a missing document fails
+    _ended_on_disk(ex, j)
+    seen = {}
+    poll = threading.Thread(target=lambda: seen.update(ex.view(j)), daemon=True)
+    poll.start()                                # view settles the ended job (0.6.2) and so sends job_failed
+    try:
+        assert _row_lock_free(ex, entered)
+    finally:
+        release.set()
+        poll.join(30)
+    assert seen["status"] == "failed"
+
+
+def test_cancelling_a_queued_job_tells_the_page_outside_the_row_lock(mk, monkeypatch):
+    import threading
+    ex = mk()
+    entered, release = _slow(ex, monkeypatch, "_finished_event")
+    j = ex.submit(req("alpha"))["job"]          # never ticked: it stays queued
+    out = {}
+    t = threading.Thread(target=lambda: out.update(ex.cancel(j, ME)), daemon=True)
+    t.start()
+    try:
+        assert _row_lock_free(ex, entered)
+    finally:
+        release.set()
+        t.join(30)
+    assert out["status"] == "cancelled" and rows(ex)[j].status == "cancelled"
+
+
+def test_a_settled_job_tells_once_and_in_order(mk, monkeypatch):
+    """Settled from a poll and the tick at once, a failed job's event and alert go out once, the event first."""
+    import threading
+    ex = mk()
+    told = []
+    monkeypatch.setattr(ex, "_finished_event", lambda status, doc, job_id, *r: told.append(("event", job_id, status)))
+    monkeypatch.setattr(ex, "_alert", lambda event, text: told.append(("alert", event)))
+    j = ex.submit(quick("nosuchdoc"))["job"]
+    ex.tick()
+    _ended_on_disk(ex, j)
+    ts = [threading.Thread(target=f, daemon=True) for f in (lambda: ex.view(j), ex._settle, lambda: ex.view(j))]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(30)
+    assert told == [("event", j, "failed"), ("alert", "job_failed")]
+
+
+# --- 0.7.1: a stop lets running jobs finish, for a while, then stops them cleanly (systemd's KillMode=mixed would
+# SIGKILL them the moment serve exits) ---
+
+def test_stop_jobs_waits_for_a_job_that_ends_in_time(mk, ws, hooked, monkeypatch, tmp_path):
+    import threading
+    release = tmp_path / "release"
+    monkeypatch.setenv("JOB_TEST_RELEASE", str(release))
+    ex = mk()
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    blocked(hooked, 1)
+    threading.Timer(1.5, release.touch).start()
+    t0 = time.monotonic()
+    assert ex.stop_jobs(wait_s=30) == []                 # nothing had to be stopped
+    assert 1.4 < time.monotonic() - t0 < 25
+    assert status_of(ex, j) in ("done", "failed")        # it ended on its own and is settled before the database goes
+
+
+def test_stop_jobs_stops_a_job_past_the_wait_and_queues_it_again(mk, ws, hooked):
+    ex = mk()
+    before = jobs.step_ids(ws.root, "alpha")
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    (call, helper), = blocked(hooked, 1)
+    worker = rows(ex)[j].pid
+    t0 = time.monotonic()
+    assert ex.stop_jobs(wait_s=1) == [j]
+    assert time.monotonic() - t0 < 1 + jobs.CANCEL_GRACE_S + 10
+    assert gone(worker) and gone(call) and gone(helper)          # the call's own helper too (a session of its own)
+    row = rows(ex)[j]
+    assert row.status == "queued" and row.pid is None             # it runs whole on the next start
+    assert jobs.step_ids(ws.root, "alpha") == before              # what it left half done is dropped
+    assert jobs.status(j, ws.root)["status"] == "queued"
+    restarted = mk()
+    assert restarted.reconcile() == []                            # nothing left for the next start to find
+
+
+def test_stop_jobs_keeps_the_commit_of_a_job_stopped_after_it_committed(mk, ws, hooked):
+    ex = mk()
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    blocked(hooked, 1)
+    jobs._update(ws.root / jobs.DIR / j, made_commit=True)
+    assert ex.stop_jobs(wait_s=0) == [j]
+    row = rows(ex)[j]
+    assert row.status == "lost" and row.made_commit is True       # never run again on top of its commit
+
+
+def test_stop_jobs_hurry_cuts_the_wait_short(mk, ws, hooked):
+    """A second Ctrl-C (or SIGTERM) while serve waits for its jobs: stop them now."""
+    import threading
+    ex = mk()
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    blocked(hooked, 1)
+    threading.Timer(0.5, ex.hurry).start()
+    t0 = time.monotonic()
+    assert ex.stop_jobs(wait_s=120) == [j]
+    assert time.monotonic() - t0 < 0.5 + jobs.CANCEL_GRACE_S + 10
+
+
+def test_stop_jobs_with_nothing_running_returns_at_once(mk):
+    ex = mk()
+    t0 = time.monotonic()
+    assert ex.stop_jobs(wait_s=60) == []
+    assert time.monotonic() - t0 < 5
+
+
+# --- 0.7.1 server review: a stop cut off part way never leaves a document busy; publishes are never run twice ---
+
+def _half_done(ex, ws, j, status, **extra):
+    """The state a stop cut off mid-settle leaves: job.json already moved on (`status`), the row still `running`."""
+    with ex.engine.begin() as c:
+        c.execute(text("UPDATE job SET status = 'running', pid = 999999 WHERE id = :j"), {"j": j})
+    jobs._update(ws.root / jobs.DIR / j, status=status, **extra)
+
+
+def test_a_running_row_whose_job_was_already_queued_again_is_queued_on_the_next_start(mk, ws):
+    """S1: `_rewind` wrote job.json `queued` (jobs.requeue) and the process died before the row's session committed:
+    the next start's reconcile queues the row again, so the document is not busy forever."""
+    ex = mk()
+    j = ex.submit(quick("alpha"))["job"]
+    _half_done(ex, ws, j, "queued")
+    restarted = mk()
+    restarted.reconcile()
+    row = rows(restarted)[j]
+    assert row.status == "queued" and row.pid is None
+    restarted.tick()                                    # and it runs
+    until(restarted, lambda: status_of(restarted, j) in ("done", "failed"))
+    assert restarted.busy_answer("alpha") is None
+
+
+def test_a_running_row_whose_job_was_already_cancelled_is_cancelled_on_the_next_start(mk, ws):
+    ex = mk()
+    j = ex.submit(quick("alpha"))["job"]
+    _half_done(ex, ws, j, "cancelled", dropped=[])
+    restarted = mk()
+    restarted.reconcile()
+    assert status_of(restarted, j) == "cancelled"
+    assert restarted.busy_answer("alpha") is None
+    restarted.tick()
+    assert status_of(restarted, j) == "cancelled"
+
+
+def test_a_cancel_cut_off_before_its_cleanup_finished_is_cleaned_up_on_the_next_start(mk, ws):
+    """job.json `cancelled` without `dropped`: jobs.cancel never got to the end. The next start finishes its cleanup."""
+    ex = mk()
+    j = ex.submit(quick("alpha"))["job"]
+    _half_done(ex, ws, j, "cancelled")
+    restarted = mk()
+    restarted.reconcile()
+    assert status_of(restarted, j) == "cancelled"
+    assert "dropped" in jobs._load(ws.root / jobs.DIR / j)
+    assert restarted.busy_answer("alpha") is None
+
+
+@pytest.mark.parametrize("tool", ["publish", "unpublish"])
+def test_a_lost_publish_job_is_never_queued_again(mk, ws, tool, monkeypatch):
+    """F3: a publish or unpublish stopped after its remote publish and before its commit would publish twice if it ran
+    again: it is `lost`, its error says to check the destination first, and the failure alert goes out."""
+    ex = mk()
+    j = ex.submit(req("alpha", tool=tool, calls=[["status", "alpha"]]))["job"]
+    _half_done(ex, ws, j, "lost")
+    restarted = mk()
+    told = []
+    monkeypatch.setattr(restarted, "_failed_alert", lambda job_id, *a: told.append(job_id))
+    restarted.reconcile()
+    row = rows(restarted)[j]
+    assert row.status == "lost"
+    assert "check the destination" in row.error
+    assert jobs._load(ws.root / jobs.DIR / j)["status"] != "queued"
+    assert told == [j]
+    restarted.tick()
+    assert status_of(restarted, j) == "lost"
+
+
+def test_settle_takes_the_rows_with_no_git_work_first(mk, ws, monkeypatch):
+    """S1 (c): a stop's settle settles every row it can without git (done, failed, cancelled, queued) before those
+    whose cleanup drops steps, so a cut-off settle leaves the fewest rows behind."""
+    ex = mk()
+    lost = ex.submit(quick("alpha"))["job"]
+    done = ex.submit(quick("beta"))["job"]
+    _half_done(ex, ws, lost, "lost")
+    _half_done(ex, ws, done, "done", code=0)
+    order = []
+    real = ex._settle_one
+    monkeypatch.setattr(ex, "_settle_one", lambda job_id, *a: (order.append(job_id), real(job_id, *a))[1])
+    ex._settle(strict=True)
+    assert order == [done, lost]
+
+
+def test_settle_stops_at_its_deadline(mk, ws):
+    """S1 (a): past the stop's deadline the settle leaves what is left to the next start (which now always recovers)."""
+    ex = mk()
+    j = ex.submit(quick("alpha"))["job"]
+    _half_done(ex, ws, j, "lost")
+    assert ex._settle(strict=True, deadline=time.monotonic() - 1) == []
+    assert status_of(ex, j) == "running"
+
+
+def test_stop_jobs_runs_once(mk, ws, monkeypatch):
+    """F4: the lifespan and Prepared.close (run()'s finally) both call it; only the first does anything."""
+    ex = mk()
+    j = ex.submit(quick("alpha"))["job"]
+    _half_done(ex, ws, j, "done", code=0)
+    calls = []
+    real = ex._settle
+    monkeypatch.setattr(ex, "_settle", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    ex.stop_jobs(wait_s=0)
+    ex.stop_jobs(wait_s=0)
+    assert calls == [1]
+
+
+def test_stop_jobs_does_not_wait_forever_for_a_stuck_pass(mk, ws):
+    """F4: an executor pass still holding the tick lock (stop()'s join timed out) does not hold the stop up."""
+    ex = mk()
+    j = ex.submit(quick("alpha"))["job"]
+    _half_done(ex, ws, j, "done", code=0)
+    ex._tick_lock.acquire()
+    try:
+        t0 = time.monotonic()
+        ex.stop_jobs(wait_s=0, deadline=time.monotonic() + 3)
+        assert time.monotonic() - t0 < 6
+    finally:
+        ex._tick_lock.release()
+
+
+def test_stop_jobs_holds_the_git_sync_lock_while_it_stops_a_worker(mk, ws, hooked, monkeypatch):
+    """F2: as a cancel does, the stop takes the clone's git sync lock first, so a kill never lands mid-commit or
+    mid-push."""
+    from dockitchen import gitsync
+    ex = mk()
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    blocked(hooked, 1)
+    f = gitsync.lock_file(jobs._docs_dir(ws.root) / "alpha")
+    assert f is not None
+    seen = []
+    real = jobs.stop_worker
+
+    def stop_worker(job, d, grace=jobs.CANCEL_GRACE_S):
+        with gitsync.hold(f, 0) as got:         # another thread: refused while the stop holds it
+            seen.append(got)
+        return real(job, d, grace)
+    monkeypatch.setattr(jobs, "stop_worker", stop_worker)
+    assert ex.stop_jobs(wait_s=0) == [j]
+    assert seen == [False]

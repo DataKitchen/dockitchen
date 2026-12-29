@@ -2,14 +2,146 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
-## Unreleased
+## 0.7.1 (2026-12-28)
 
+- Fixed: a reviewer's typo fix (the review box's **Fix a typo…**) must be one paragraph of plain text. Text that would
+  add a heading, an image or a second block is refused with 400 and nothing is written; before, it went into the post
+  as new structure under the "typo fix" label. The accepted card now names each fix's own author and lists only the
+  fixes in the version accepted, and a fix whose run stopped no longer moves the review box onto it.
+- Fixed: Settings, Packs, Browse says "The public index has no packs yet" only when no index lists anything and nothing
+  was searched for; a search that finds nothing says "Nothing found".
+- Fixed: **a server stop can no longer leave a document busy for ever** (the 0.7.1 server review of the stop and
+  settle added by #64). The stop's wait for running jobs is now measured from the signal, so the kill and the settle
+  always fit before the stop's own limit; the settle does the rows that need no git work first and stops at its
+  deadline. A row left `running` over a job.json already queued again or cancelled (a stop cut off between the two
+  writes) is brought to match on the next start, instead of keeping its document busy until someone edits the
+  database. A cancel cut off before its cleanup finished is cleaned up then too.
+- Fixed: under systemd the stop fits inside the unit's real stop timeout (`systemctl show -p TimeoutStopUSec`), so a
+  server still on a 0.7.0 unit (systemd's default 90 s) waits less for its jobs instead of having Postgres SIGKILLed in
+  the middle of the settle. When the timeout cannot be read the wait is 20 seconds. A unit whose TimeoutStopSec is
+  below 150 seconds is warned about at start, pointing at the upgrade guide's "reinstall the unit".
+- Fixed: a **publish or unpublish job stopped part way is never run again on its own** (it may have published before
+  its commit, and running it again would publish twice). On a stop and on the next start it is marked lost with
+  "check the destination before you publish again", and the `job_failed` alert goes out. This predates 0.7.1.
+- Fixed: a stop takes each clone's git sync lock before it stops a job's worker (waiting at most 5 seconds), as a
+  cancel does, so the kill never lands mid-commit or mid-push.
+- Fixed: a stop that skips the app's shutdown (a second Ctrl-C makes uvicorn force its exit) still stops the running
+  jobs before Postgres stops, and a stop no longer waits for ever on an executor pass that did not end. It runs once.
+- Docs: the install guide says that the wait for jobs on a stop is off in containers (Docker, Podman) and in units
+  whose ExecStart is a shell that doesn't `exec` serve, and that `DOCKITCHEN_STOP_JOBS=1` turns it on there.
+
+- Changed: **a faster Documents listing** (0.7.1). `GET /api/documents` with a page (`?per=&page=`, what the
+  Documents page asks for) now sorts and filters on each document's cheap fields (its last change time, template and
+  whether it is published) and builds the full state, with its canvas, only for the rows on the page; a title search
+  still reads every document. The answer is the same as before, row for row (tests compare every page, per, template
+  and published filter with the whole listing). A warm listing no longer walks every document's folders on each
+  request: while the app's watcher runs, a kept state is trusted until the workspace's change stamp moves (every
+  `dockitchen` command replaces `.dockitchen/stamp/changed` when it ends, so a write from the CLI, a job's worker or
+  the MCP shows on the very next request) or the watcher sees a change (a hand edit, a `git pull`), and for at most a
+  minute. Destination files are checked against the schema once per file change, not once per published row. The
+  first page load asks for `/api/workspace` once, not twice (welcome.js and the document page share core.js's
+  answer). New perf numbers: the first page on a fresh server, and the first load's `/api/workspace` count.
+- Fixed: settling a job no longer does its telling under the executor's row lock (the 0.6.2 review: "executor.view
+  settles under the global lock while alerts are sent"). A status poll or the tick that settles a job, and a cancel of
+  a queued job, now only change rows under the lock; the page's event, the `job_failed`, `git_sync_failed` and
+  `unpublished` alerts, a ci job's worktree prune (which waits on the git sync lock a push may hold) and announcement,
+  and the matching job run once it is let go, in the same order and once per job. A slow notify receiver or a long git
+  push no longer holds up submits, cancels, claims and status polls.
+- Fixed: an audit row whose session is bound to something that is not a database engine (a stand-in in tests) is
+  refused and logged, not "committed" to nothing; this was the `SAWarning ... already in a transaction` from
+  `audit.py` in the test suite. Audit rows on a real database were never at risk: each is written on a connection and
+  in a transaction of its own, and a new test checks that one stays when the caller's transaction rolls back. Any
+  SQLAlchemy warning now fails the test suite.
 - Changed: **friendlier empty pack searches** (0.7.1). When the public index has no entries yet, `dockitchen search`
   keeps its "nothing found" line and adds "The public index has no packs yet. Share yours: dockitchen pack share
   <pack> --list" with a link to the Share a pack guide; `--json` gets `public_empty` and `share: {command, url}`
   (null when the hint doesn't show) instead of more text. The app's Settings, Packs, Browse page says the same for an
   empty index, and an empty search there suggests other words and points at sharing a pack. An index that can't be
   read is never called empty.
+- New: **MCP clients learn when a server upgrade changed the tools** (0.7.1). After the personal server went from
+  0.6.5 to 0.7.0, a Claude Code session opened before the upgrade kept its 0.6.5 tool list (no `edit_many`) and skill
+  text until it next called a tool, and nothing said so. Every MCP tool result now carries `tool_set`, a fingerprint of
+  the server's tools (names and argument schemas); the server's instructions name the tool set they were sent with,
+  and `workspace` lists the tools the server offers the caller. The skill tells the agent to ask the person to
+  reconnect (`/mcp`, Reconnect, or restart Claude Code) when they differ. Tests pin that a restart answers an old MCP
+  session id with 404 (the spec's signal to initialize again). The upgrade guide and "Use it from AI tools" say to
+  reconnect after an upgrade.
+- Changed: the app's **Rebuild** writes the paragraphs you edited as one batch edit step (`scope: paragraphs`, "Edited
+  p1, p3 by hand"), as MCP `edit_many` does, instead of one edit step per paragraph; one edited paragraph is still a
+  plain single edit, and old histories replay unchanged. An edit you made a comment when someone else changed the
+  paragraph is now filed by the Rebuild's job once the edit step has run (or as its first call when no edit applies),
+  not while the Rebuild is planned: a Rebuild that is refused or fails to start files none, so sending it again cannot
+  file it twice. Its answer lists those comments as `{paragraph, target}`; a Rebuild with nothing to run still files
+  them at once and answers their ids.
+- New: `dockitchen keep-edit <doc> <step> --drop-missing` for a batch edit whose replay stopped with `missing-target`:
+  it drops the entries whose paragraph is gone, re-pins the rest and records the dropped targets on the step
+  (`dropped:`; `dropped` in `--json`). The stop's message names it; with every target gone it refuses.
+- Fixed: a batch edit's text now comes back exactly as given. YAML turned NEL (U+0085) into a space, so a batch and a
+  single edit of the same text gave different documents; such a text is now written double-quoted. Plain text keeps
+  the usual style, so bodies written before look the same. A new batch entry's CRLF or lone CR becomes LF when it is
+  added, as a single edit's body does (a CR kept in it came back on Windows as a paragraph break of its own).
+- New: **human review UI follow-ups** (0.7.1). The reviewer can **Fix a typo…** in the review box: one paragraph,
+  saved as a hand edit with their name (the normal per-paragraph edit: a paragraph someone changed since is refused,
+  nothing written), and the box stays on the fixed version so Accept covers it. Only the reviewer's own fix moves the
+  version the box holds; anyone else's edit still makes Accept answer "changed since you read it", and the person who
+  asked gets 403. The canvas names the step **Typo fix by <name>** and the yes lists the fixes. **Ask for a review…**
+  is in the document's top bar next to **Publish…** on a team server (hidden elsewhere and while a request is open).
+  After an Accept the box closes and the canvas opens on the accepted draft's card. **Waiting for you** on the
+  Documents page is a table like the Documents one (post, who asked, when, destination, due, overdue in red) with an
+  empty state. New route
+  `POST /api/docs/{doc}/human-review/{id}.fix`, audit row `review_fixed`.
+- Fixed: `systemctl restart` (or `stop`) of a team server killed its running jobs mid-write. The unit's
+  `KillMode=mixed` sends SIGTERM to serve alone and SIGKILL to everything left once serve exits, and serve left its job
+  workers running, so they were SIGKILLed in the middle of a model call, a commit or a publish. A stop now waits up to
+  60 seconds for the running jobs to end, then stops those still running (SIGTERM to each job's whole process tree,
+  SIGKILL after 10 s) and settles them while the database is still up. A job that made no commit has what it left half
+  done dropped and is queued again, so it runs from the start after the restart. One that committed is marked lost,
+  with its commit kept. A second SIGTERM stops the jobs at once. This happens only under systemd (`$INVOCATION_ID`, and
+  systemd itself as serve's parent; `DOCKITCHEN_STOP_JOBS=1` or `0` says it outright). In a terminal, under launchd, or
+  under `dockitchen start`, a running job still goes on in its own process and the next start adopts it. Serve's own stop
+  limit goes from 80 to 120 s. `serve service install` now writes `TimeoutStopSec=150`, so systemd's SIGKILL never comes
+  first. Reinstall the unit to get it (docs/server/upgrade.md, "Upgrading to 0.7.1").
+- Fixed: on a server whose proxy variable is set (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`), a publish that cannot reach
+  its destination directly failed with only "timed out", "Connection refused" or "cannot resolve <host>". Since 0.7 a
+  server never sends a publish through a proxy. The error now says the variable is set and not used, and points to
+  docs/server/upgrade.md. A test checks both sides of the upgrade guide's claim: on your own computer a publish goes
+  through the proxy (plain http and CONNECT); on a server it never does, and it fails at once (or at the request's timeout
+  when direct traffic is dropped).
+- Tests: the upgrade guide's rollback claim, that 0.6.x runs on a database 0.7 upgraded, is now tested. A database gets
+  every 0.7 upgrade, 0013 included, and has a Slack ID set; dockitchen 0.6.5 from PyPI, in its own virtualenv, then runs
+  its schema upgrade, `serve admin add` and a whole `serve` start, sign-in and stop on it; then 0.7 runs on it again. The
+  claim holds. Marked `old_release` and skipped unless `DOCKITCHEN_E2E_OLD_RELEASE=1` (it needs the network).
+- Fixed: stopping `dockitchen serve` with the web app open no longer waits the whole 10 s graceful timeout and then
+  logs two "ValueError: generator already executing" tracebacks. Live-updates streams (`/api/events`) now end on the
+  signal itself, and a stream cancelled while its next chunk is being made closes its generator once that chunk is
+  done, so the stream is always unsubscribed. The 100% CPU spin's guard stays; its log line now also records what the
+  selector held for the socket. The one spin seen came from `key.data` raising IndexError on a selector entry with
+  fewer than its four fields, which no Python code in the process makes; it did not reproduce under load (SSE drops,
+  resets, half-closes, keep-alive timeouts) on macOS or Linux.
+- Fixed: **the git sync lock now holds between threads of one server** (0.7.1). `gitsync.lock` counted its
+  re-entry per process and announced the hold in `os.environ`, so while one server thread held a clone's lock (a
+  comment's commit and push, a claim, a job cancel, a CI settle) another thread walked straight in, and their pulls,
+  commits and pushes could meet in git's index. Worse, after one such overlap the shared count went below zero and
+  the server stopped taking the lock file at all, so a CLI command in the same workspace was no longer kept out
+  either. Every process any thread started meanwhile was also told it held the lock. The lock is now held by a
+  thread (another thread waits, re-entry in the same thread still works, other processes wait as before), and only
+  the processes the holding thread starts get `$DOCKITCHEN_GIT_LOCK`, in their own environment
+  (`portable.dockitchen_env`); `os.environ` is never changed.
+- Fixed: the Jobs button's count could stay at "none running" while a job ran. The page draws, and fetches the jobs,
+  before its live-update stream is open; a job that started in between was announced to no one, and nothing fetched
+  the jobs again. The page now fetches them again whenever the stream opens, also after it reconnects.
+- Fixed: after a fast job (a review with few reviewers, say), the canvas could keep saying "The review is running.
+  Progress is in Jobs." after the job had ended. When its only news of the job came within 3 s of that note, the
+  canvas waited for more news that never came. It now looks again at the 3 s mark.
+- Fixed: a live update (a comment, a job that ended, a teammate's change) scrolled the open text back to the top, and a
+  redraw could move the Comment and Image buttons off the paragraph or picture you were pointing at. They went to
+  whatever block slid under the pointer, or vanished over a heading, so Image could open the dialog for another
+  paragraph. The text now keeps its place, and the buttons stay on their block until you move the pointer.
+- New: **perf tests** (`tests/perf`, `scripts/perf.py`), run before a release and weekly in CI, never on a pull
+  request. They time a real `dockitchen serve` with the fake model: the Documents listing on 50 and 200 documents, the
+  app's first page load, MCP `edit` against `edit_many`, 5 and 10 people editing at once on a team server (no 5xx, no
+  lost edit, serve's CPU back to idle), and a batch of draft and review jobs, each against a threshold in
+  `tests/perf/thresholds.yaml`. `scripts/perf.py --compare` flags what got slower than an earlier report.
 
 ## 0.7.0 (2026-12-28)
 

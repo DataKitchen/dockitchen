@@ -64,20 +64,58 @@ def _matches(s: dict, q: str, template: str, published: str) -> bool:
     return not (published == "no" and s.get("published"))
 
 
+def _order(rows: list[dict]) -> None:
+    rows.sort(key=lambda s: (-_when(s), s["doc"]) if _when(s) != float("-inf") else (float("inf"), s["doc"]))
+
+
+def _templates(labels: dict[str, str], rows: list[dict]) -> list[dict]:
+    used = {r["template"] for r in rows if r["template"] and r["template"] not in labels}
+    return [{"name": n, "label": l} for n, l in labels.items()] + [{"name": n, "label": n} for n in sorted(used)]
+
+
+def _full(doc: str, jobs: list[dict], labels: dict[str, str]) -> dict:
+    s = docstate.as_json(docstate.state(doc, live_jobs=jobs))
+    tpl = s["template"]
+    s["template_label"] = labels.get(tpl, tpl) if tpl else None
+    return s
+
+
+def _agrees(keys: dict, s: dict) -> bool:
+    """Do a row's list keys say what its state says? (A document the keys read but the state calls broken does not.)"""
+    return (keys["changed_at"] == s["changed_at"] and keys["template"] == s["template"]
+            and keys["published"] == (s["published"] is not None) and keys["broken"] == (s["key"] == "broken"))
+
+
 def _listing(page: dict | None = None) -> dict:
     from dockitchen.engine.template_cli import _docs
     labels = _template_labels()
     jobs = docstate.running_jobs()
-    rows = []
-    for doc in _docs():
-        s = docstate.as_json(docstate.state(doc, live_jobs=jobs))
-        tpl = s["template"]
-        s["template_label"] = labels.get(tpl, tpl) if tpl else None
-        rows.append(s)
-    rows.sort(key=lambda s: (-_when(s), s["doc"]) if _when(s) != float("-inf") else (float("inf"), s["doc"]))
-    used = {r["template"] for r in rows if r["template"] and r["template"] not in labels}
-    templates = [{"name": n, "label": l} for n, l in labels.items()] + [{"name": n, "label": n} for n in sorted(used)]
-    out: dict = {"templates": templates}
+    docs = list(_docs())
+    out: dict = {}
+    if page is not None and not str(page.get("q") or "").strip():
+        # 0.7.1: sort, filter and count on each document's list keys (docstate.list_keys: no canvas build), and build
+        # the full state only for the page's rows. A row whose state disagrees with its keys (a document only the
+        # full read finds broken) falls back to building every row, so the answer is always the full one's.
+        keyed = [{"doc": d, **docstate.list_keys(d)} for d in docs]
+        _order(keyed)
+        hits = [r for r in keyed if _matches(r, "", str(page.get("template") or ""), str(page.get("published") or ""))]
+        per = page["per"]
+        pages = max(1, -(-len(hits) // per))
+        at = min(max(1, page["page"]), pages)          # past the end (a delete, a narrower filter): the last page
+        shown = []
+        for r in hits[(at - 1) * per: at * per]:
+            s = _full(r["doc"], jobs, labels)
+            if not _agrees(r, s):
+                shown = None
+                break
+            shown.append(s)
+        if shown is not None:
+            out.update(templates=_templates(labels, keyed), total=len(hits), all=len(keyed), page=at, per=per,
+                       pages=pages)
+            return _finish(out, shown)
+    rows = [_full(doc, jobs, labels) for doc in docs]
+    _order(rows)
+    out["templates"] = _templates(labels, rows)
     shown = rows
     if page is not None:
         q = str(page.get("q") or "").strip().lower()
@@ -87,6 +125,10 @@ def _listing(page: dict | None = None) -> dict:
         at = min(max(1, page["page"]), pages)          # past the end (a delete, a narrower filter): the last page
         shown = hits[(at - 1) * per: at * per]
         out.update(total=len(hits), all=len(rows), page=at, per=per, pages=pages)
+    return _finish(out, shown)
+
+
+def _finish(out: dict, shown: list[dict]) -> dict:
     for s in shown:                                    # the slow part, for the rows on the page only
         s["delete_block"] = block(s["doc"], s)
         s["deletable"] = s["delete_block"] is None

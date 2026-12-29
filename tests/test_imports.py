@@ -137,7 +137,9 @@ SRC = PKG.parent
 # comment asked for this", matching / failed · Retry / off).
 ASSET_SHA256 = {
     # 0.7: a human review box (kind human) is dashed while it waits or is needed, with its own pill and label
-    "flow_canvas.html": "7a6188cdbb8d9fa79ae264e6cf99ce539ad53a756d3b5c311b961afe14ee1d55",
+    # 0.7.1: a job banner whose job ended within 3 s still clears; a live refresh keeps the text's scroll and the
+    # Comment/Image buttons stay on their block until the pointer moves
+    "flow_canvas.html": "31c273275bda5574748069813bc1cdf1120e76a2b61e735037f7465801adb9eb",
     # 2026-12-26 (0.6.5): "publish it" goes live, after Claude says so; agents_live: false makes it a draft
     "instructions.html": "689d089d9360dcae92ed85048a9562402f4498e079475cbb8239f04cccc6cff3",
     "library.html": "64ad62aa83c1f8e627c841b350c0be57a7f38d18132df814a0d49ab8475c0253",

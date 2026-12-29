@@ -69,7 +69,7 @@ into DocKitchen's own environment. For Ghost (not on PyPI yet):
 
 ```sh
 uv tool install --python 3.12 "dockitchen[anthropic,litellm]" \
-  --with "git+https://github.com/DataKitchen/dockitchen@v0.7.0#subdirectory=plugins/dockitchen-ghost"
+  --with "git+https://github.com/DataKitchen/dockitchen@v0.7.1#subdirectory=plugins/dockitchen-ghost"
 dockitchen plugins
 ```
 

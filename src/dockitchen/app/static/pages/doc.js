@@ -20,6 +20,11 @@
    refreshes it; a `job_finished` one also shows its line ("Owner's Rebuild finished: the document has a new draft",
    #c-done) until the page is left or another job starts.
 
+   On a team server the bar also has "Ask for a review…" (0.7.1) beside Publish…, for a person who can ask (signed in,
+   no request open: GET /api/docs/<doc>/human-review's can_ask, loaded with the state): it opens the Publish box with
+   its Ask form open (review.js). DK.docShowStep(doc, step) opens the canvas on that step's draft card once the
+   canvas has the newest data (after an Accept: the version accepted).
+
    The bar also carries the document's view tabs, Notes · Canvas · Read, with Canvas current (DK.docViews,
    static/pages/docviews.js; Task 48c); the Notes tab's dot comes from the canvas data's `notes.changed`. */
 (function () {
@@ -89,8 +94,12 @@
   // ---- the state: top bar, the host's view of it, the canvas's bottom-bar meta ----
   function loadState(st) {
     var q = st.step ? '?step=' + enc(st.step) : '', n = st.stateSeq = (st.stateSeq || 0) + 1;
-    return DK.api('/api/docs/' + enc(st.doc) + q).then(function (s) {
+    // 0.7.1: can_ask, for the top bar's Ask for a review…; off a team server once is enough (it never becomes one)
+    var hr = DK.humanReview && !(st.hr && !st.hr.team) ? DK.humanReview.load(st.doc) : Promise.resolve(st.hr || null);
+    return Promise.all([DK.api('/api/docs/' + enc(st.doc) + q), hr]).then(function (both) {
+      var s = both[0];
       if (S !== st) return s;
+      if (n >= (st.stateShown || 0)) st.hr = both[1];
       // loads overlap (a comment's refresh, then a job's end): an answer older than one already shown is dropped, so
       // an ended job never comes back as running
       if (n < (st.stateShown || 0)) return st.state;
@@ -125,13 +134,16 @@
   function bar(st) {
     if (S !== st || !st.state) return;
     var s = st.state, pub = st.hasPublish && can(st, 'publish') && s.key !== 'brief';
+    var ask = !!(pub && st.hr && st.hr.team && st.hr.can_ask);        // a team server, someone who can ask (0.7.1)
     if (DK.docViews) DK.docViews.set(st.doc, 'canvas', { changed: st.notesChanged });     // Notes · Canvas · Read
     DK.docbar.set({
       title: s.title || st.doc,
       status: { word: s.word, tone: s.tone },
       action: actionFor(st),
       publish: { visible: !!pub, label: 'Publish…', primary: s.key === 'changed', disabled: s.busy ? (s.busy.activity || true) : s.key === 'running' ? 'Wait: ' + s.word : false,
-        run: function () { st.host.act('publish', {}).catch(function (e) { if (window.console) console.warn(e); }); } }
+        run: function () { st.host.act('publish', {}).catch(function (e) { if (window.console) console.warn(e); }); } },
+      ask: { visible: ask, disabled: s.busy ? (s.busy.activity || true) : false,
+        run: function () { st.host.act('publish', { ask: true }).catch(function (e) { if (window.console) console.warn(e); }); } }
     });
     var ro = document.getElementById('c-ro');
     if (s.read_only) {
@@ -191,6 +203,22 @@
     }).catch(function (e) { if (window.console) console.warn(e); }).then(function () { refreshing--; });
   }
 
+  // open the canvas on `step`'s draft card once it has the newest data (0.7.1: after an Accept, the version accepted).
+  // A later refresh keeps the card open: the canvas keeps its open box while the state's open_on stays the same.
+  // Refreshes overlap: when a newer one (a live event for the same change) started while ours ran, only its data
+  // reaches the canvas, and it may move the canvas to the newest card. So wait for the newest refresh, then open.
+  DK.docShowStep = function (doc, step) {
+    var st = S;
+    if (!st || st.doc !== doc || !step) return;
+    st.showStep = step;
+    refresh(st).then(function wait() {
+      if (S !== st || st.showStep !== step) return;
+      if (refreshing) return new Promise(function (r) { setTimeout(r, 50); }).then(wait);   // a newer one runs
+      st.showStep = null;
+      if (st.canvas && st.canvas.open) st.canvas.open(step);
+    });
+  };
+
   // the frame asks for its host; any other window (a stale frame) gets none
   DK.canvasHost = function (win) {
     return S && S.frame && S.frame.contentWindow === win ? S.host : null;
@@ -203,7 +231,7 @@
     box.append(DK.emptyState(missing ? 'No such document' : 'This document could not be opened',
       missing ? 'It is not in this workspace. Open Documents to pick one.' : ((e && e.error) || 'Reload the page.')));
     view.replaceChildren(box);
-    DK.docbar.set({ title: st.doc, status: null, action: null, publish: null });
+    DK.docbar.set({ title: st.doc, status: null, action: null, publish: null, ask: null });
   }
 
   DK.page('doc', {
@@ -217,7 +245,7 @@
       if (S) leave();
       S = st;
       st.host = makeHost(st);
-      DK.api('/api/workspace').then(function (w) { st.host.user = (w && w.user) || ''; }, function () {});
+      DK.workspace().then(function (w) { st.host.user = (w && w.user) || ''; }, function () {});
       refreshing++;                        // the first load counts as a refresh in flight too (DK.docRefreshes)
       st.ready = loadState(st);
       st.ready.then(function () { refreshing--; }, function () { refreshing--; });

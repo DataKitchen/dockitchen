@@ -7,10 +7,16 @@
        due date, a note; the Publish box's notes go with it, so the yes covers them);
      - the person asked: "Waiting for <name>", with Cancel the request and Ask someone else;
      - anyone else signed in: the request, and Accept, Accept and publish, Ask for changes (a note, sent back as a
-       comment). The reviewer reads the current version; a typo is fixed on the canvas (click the paragraph, change
-       it, Rebuild: a hand edit, no model call), and the box then offers the new version to accept.
-   DK.humanReview.waiting(main, before): the Documents page's "Waiting for you" list with its count, from GET
-   /api/reviews/waiting; Review… opens the document with its Publish box open (?review=1).
+       comment). The reviewer reads the current version. Fix a typo (0.7.1) edits one paragraph here: POST
+       .../human-review/<id>.fix, the normal per-paragraph edit (a hand edit with their name, no model call, run as a
+       job); once it has run the box moves the version it holds to the fix, but only for a fix that went straight on
+       that version (`fixes[].after`, made by this person), so anyone else's edit still says "changed since you opened
+       it". After an Accept the box closes and the canvas opens on the accepted version's draft card (DK.docShowStep,
+       doc.js).
+   DK.humanReview.startAsk(p): the Ask form, open (the top bar's "Ask for a review…", 0.7.1, opens the box with it).
+   DK.humanReview.waiting(main, before): the Documents page's "Waiting for you" panel on a team server: a table (the
+   post, who asked, when, where it goes, due) with its count, or an empty state; from GET /api/reviews/waiting.
+   Review… opens the document with its Publish box open (?review=1).
    Every text from the server goes in through DK.el (textContent). */
 (function () {
   'use strict';
@@ -99,11 +105,82 @@
     return box;
   }
 
+  // the reviewer's own fix moves the version they hold: a fix of theirs made straight on it (0.7.1). Never while one
+  // is saving (its step exists before it has run), never for anyone else's step, never onto a fix whose run stopped
+  // (the server lists only fixes that ran; `ran` false is skipped too).
+  function follow(f, hr) {
+    if (f.fixing) return;
+    for (var n = 0; n < 50; n++) {
+      var next = (hr.fixes || []).find(function (x) { return x.after === f.version && x.by && x.by === hr.me && x.ran !== false; });
+      if (!next) return;
+      f.version = next.step; f.fixed = next.step;
+    }
+  }
+
+  function waitJob(job, done) {         // a fix is a short job: ask Jobs until it is no longer live
+    var tries = 0;
+    var ask = function () {
+      DK.api('/api/jobs').then(function (j) {
+        var st = ((j && j.jobs) || []).find(function (x) { return x.job === job; });
+        if (st && st.live && ++tries < 150) { setTimeout(ask, 400); return; }
+        done(!!st && st.status === 'done' && (st.code === 0 || st.code == null), st && (st.detail || st.line));
+      }, function () { if (++tries < 150) setTimeout(ask, 800); else done(false); });
+    };
+    setTimeout(ask, 300);
+  }
+
+  function saveFix(p, r, f) {
+    var para = f.fixPara, text = f.fixText || '';
+    if (!para) { p.hrError = 'Pick the paragraph to fix.'; p.redraw(); return; }
+    if (!text.trim()) { p.hrError = 'The paragraph is empty. To take it out, ask for changes.'; p.redraw(); return; }
+    p.hrBusy = true; p.hrError = null; f.fixing = { para: para }; p.redraw();
+    DK.api(base(p.doc) + '/' + enc(r.id) + '.fix', { method: 'POST', body: { version: f.version, paragraph: para, text: text } }).then(function (out) {
+      p.hrBusy = false; f.fixOpen = false; f.fixText = ''; f.fixing = { para: para, job: out.job }; p.redraw();
+      if (DK.jobs) DK.jobs.refresh();
+      waitJob(out.job, function (ok, why) {
+        if (F !== f) return;
+        f.fixing = null;
+        if (!ok) p.hrError = 'Your fix was not saved' + (why ? ': ' + why : '. Jobs shows why.');
+        p.reload();
+      });
+    }, function (e) {
+      p.hrBusy = false; f.fixing = null;
+      p.hrError = (e && e.error) || 'Your fix was not saved. Try again.';
+      p.redraw();
+    });
+  }
+
+  function fixForm(p, r, f, hr) {
+    var box = el('div', 'hr-fix'), paras = hr.paragraphs || [];
+    if (!f.fixPara || !paras.some(function (x) { return x.id === f.fixPara; })) { f.fixPara = paras[0].id; f.fixText = null; }
+    var cur = paras.find(function (x) { return x.id === f.fixPara; });
+    if (f.fixText == null) f.fixText = cur.text;
+    var pick = el('select'); pick.dataset.f = 'hr-fix-para'; pick.id = 'hr-fix-para';
+    paras.forEach(function (x) {
+      var words = x.text.length > 70 ? x.text.slice(0, 70).replace(/\s+\S*$/, '') + '…' : x.text;
+      var o = el('option', null, x.id + ': ' + words); o.value = x.id; if (x.id === f.fixPara) o.selected = true; pick.append(o);
+    });
+    pick.onchange = function () { f.fixPara = pick.value; f.fixText = null; p.redraw(); var t = p.node.querySelector('[data-f="hr-fix-text"]'); if (t) t.focus(); };
+    var ta = el('textarea'); ta.dataset.f = 'hr-fix-text'; ta.id = 'hr-fix-text'; ta.value = f.fixText; ta.rows = 5;
+    ta.oninput = function () { f.fixText = ta.value; };
+    box.append(field('Paragraph', pick), field('Its text', ta),
+      el('p', 'swhelp', 'Saved as a hand edit with your name: no model call, and it shows in the history. This box stays on the fixed version, so you can accept it.'));
+    var row = el('div', 'row'), save = el('button', 'btn pri', 'Save the fix'), no = el('button', 'btn', 'Cancel');
+    save.type = no.type = 'button'; save.dataset.f = 'hr-fix-save'; no.dataset.f = 'hr-fix-cancel';
+    save.disabled = !!p.hrBusy;
+    save.onclick = function () { saveFix(p, r, f); };
+    no.onclick = function () { f.fixOpen = false; f.fixText = null; p.hrError = null; p.redraw(); };
+    row.append(save, no); box.append(row);
+    return box;
+  }
+
   function answer(p, hr) {
     var r = hr.request, f = form(p.doc), box = el('div', 'hr-answer');
     // the version the reviewer read is the one from when the panel opened: a reload after the author's edit never
-    // moves it, so an Accept never covers text they did not read (the server refuses the old version: 409)
+    // moves it, so an Accept never covers text they did not read (the server refuses the old version: 409). Only the
+    // reviewer's own typo fix moves it (follow).
     if (!f.version || f.req !== r.id) { f.version = hr.version; f.req = r.id; }
+    follow(f, hr);
     var you = hr.me && r.reviewer_id === hr.me;
     box.append(el('p', 'hr-state hr-waiting', r.asked_by + ' asked ' + (you ? 'you' : r.reviewer) + ' to review this before it is published to ' + r.to_label + (r.due ? ', due ' + r.due : '') + '.'));
     if (hr.version !== f.version) {
@@ -116,14 +193,33 @@
     if (r.note) box.append(el('blockquote', 'hr-note', r.note));
     var keys = Object.keys(r.settings || {});
     if (keys.length) box.append(el('p', 'swhelp', 'Publish settings: ' + keys.map(function (k) { return k + ': ' + r.settings[k]; }).join(', ')));
-    box.append(el('p', 'swhelp', 'You are reading the current version. To fix a typo first, click the paragraph on the canvas, change it and Rebuild (a hand edit, no model call); then accept here.'));
+    var same = hr.version === f.version, paras = hr.paragraphs || [];
+    if (f.fixing) {
+      var w = el('p', 'hr-state hr-fixing', 'Saving your fix to ' + f.fixing.para + '…'); w.setAttribute('role', 'status'); w.dataset.f = 'hr-fixing';
+      box.append(w);
+    } else if (f.fixed && same && f.version === f.fixed) {
+      var ok1 = el('p', 'hr-state hr-fixed', 'Your fix is saved as a hand edit. Accept covers the fixed version.'); ok1.setAttribute('role', 'status'); ok1.dataset.f = 'hr-fixed';
+      box.append(ok1);
+    }
+    if (f.fixOpen && same && paras.length && !f.fixing) box.append(fixForm(p, r, f, hr));
+    else {
+      box.append(el('p', 'swhelp', 'You are reading the current version. Spot a typo? Fix it here first: a hand edit with your name, no model call. Then accept the fixed version.'));
+      if (same && paras.length && !f.fixing) {
+        var fb = el('button', 'btn sm', 'Fix a typo…'); fb.type = 'button'; fb.dataset.f = 'hr-fix-open'; fb.disabled = !!p.hrBusy;
+        fb.onclick = function () { f.fixOpen = true; f.changes = false; p.hrError = null; p.redraw(); var t = p.node.querySelector('[data-f="hr-fix-text"]'); if (t) t.focus(); };
+        box.append(fb);
+      }
+    }
     var row = el('div', 'row hr-choices');
     var ok = el('button', 'btn', 'Accept'), okpub = el('button', 'btn pri', 'Accept and publish'), ch = el('button', 'btn', 'Ask for changes…');
     ok.type = okpub.type = ch.type = 'button';
     ok.dataset.f = 'hr-accept'; okpub.dataset.f = 'hr-accept-publish'; ch.dataset.f = 'hr-changes';
-    ok.disabled = okpub.disabled = ch.disabled = !!p.hrBusy;
-    ok.onclick = function () { post(p, '/' + enc(r.id) + '.accept', { version: f.version }); };
-    okpub.onclick = function () { post(p, '/' + enc(r.id) + '.accept', { version: f.version, publish: true }); };
+    ok.disabled = okpub.disabled = ch.disabled = !!p.hrBusy || !!f.fixing || !!f.fixOpen;
+    // after a yes the box closes and the canvas opens on the version accepted: its draft card (0.7.1). The top bar's
+    // status says "Accepted by <name>"; an Accept and publish's progress is in Jobs.
+    var shown = function (v) { return function () { if (p.close) p.close(); if (DK.docShowStep) DK.docShowStep(p.doc, v); }; };
+    ok.onclick = function () { var v = f.version; post(p, '/' + enc(r.id) + '.accept', { version: v }, shown(v)); };
+    okpub.onclick = function () { var v = f.version; post(p, '/' + enc(r.id) + '.accept', { version: v, publish: true }, shown(v)); };
     ch.onclick = function () { f.changes = true; p.redraw(); var t = p.node.querySelector('[data-f="hr-change-note"]'); if (t) t.focus(); };
     row.append(ok, okpub, ch); box.append(row);
     if (f.changes) {
@@ -153,10 +249,7 @@
       if (f.ask) box.append(askForm(p, hr));
       else {
         var b = el('button', 'btn', 'Ask for a review…'); b.type = 'button'; b.dataset.f = 'hr-open';
-        b.onclick = function () {
-          f.ask = true;
-          DK.api('/api/reviewers').then(function (x) { p.hrPeople = x.people || []; p.redraw(); }, function () { p.redraw(); });
-        };
+        b.onclick = function () { startAsk(p); };
         box.append(b);
       }
     }
@@ -165,25 +258,85 @@
     return box;
   }
 
+  // the Ask form, open: the Publish box's "Ask for a review…" and the top bar's (0.7.1)
+  function startAsk(p) {
+    var f = form(p.doc);
+    f.ask = true; p.redraw();
+    DK.api('/api/reviewers').then(function (x) { p.hrPeople = x.people || []; }, function () {}).then(function () {
+      p.redraw();
+      var who = p.node.querySelector('[data-f="hr-reviewer"]'); if (who) who.focus();
+    });
+  }
+
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function when(iso) {             // as the Documents table says it: "Today, 14:32", "Yesterday, 09:05", "12 Dec, 16:40"
+    var d = new Date(iso);
+    if (!iso || isNaN(d.getTime())) return '';
+    var now = new Date(), t = pad(d.getHours()) + ':' + pad(d.getMinutes());
+    var day = function (x) { return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
+    var diff = Math.round((day(now) - day(d)) / 86400000);
+    if (diff === 0) return 'Today, ' + t;
+    if (diff === 1) return 'Yesterday, ' + t;
+    return d.getDate() + ' ' + d.toLocaleString('en-GB', { month: 'short' }) + (d.getFullYear() === now.getFullYear() ? '' : ' ' + d.getFullYear()) + ', ' + t;
+  }
+  function dueText(due) {          // "31 Dec", "Today", "Overdue: 2 Dec" (a date, YYYY-MM-DD)
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(due || '');
+    if (!m) return { text: '—', late: false };
+    var d = new Date(+m[1], +m[2] - 1, +m[3]), now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var text = d.getDate() + ' ' + d.toLocaleString('en-GB', { month: 'short' }) + (d.getFullYear() === now.getFullYear() ? '' : ' ' + d.getFullYear());
+    if (d.getTime() === today.getTime()) return { text: 'Today', late: false };
+    return d < today ? { text: 'Overdue: ' + text, late: true } : { text: text, late: false };
+  }
+
+  function waitRow(r) {
+    var href = '/docs/' + enc(r.doc) + '?review=1', tr = el('tr', 'row');
+    var t = el('td', 'tcol'), a = el('a', 't1', r.title || r.doc);
+    a.href = href; a.title = r.title || r.doc;
+    t.append(a);
+    if (r.note) t.append(el('div', 'guide hr-wnote', r.note));
+    var due = dueText(r.due), dd = el('td', 'nw' + (due.late ? ' hr-late' : ' sub'), due.text);
+    var act = el('td', 'hr-go'), b = el('a', 'btn sm', 'Review\u2026');
+    b.href = href; b.setAttribute('aria-label', 'Review ' + (r.title || r.doc));
+    act.append(b);
+    tr.append(t, el('td', 'nw', r.asked_by || '—'), el('td', 'nw sub hide-sm', when(r.created_at)),
+      el('td', 'hide-sm', r.to_label || r.to || '—'), dd, act);
+    tr.onclick = function (e) { if (!e.target.closest('a,button')) DK.go(href); };
+    return tr;
+  }
+
   function waiting(main, before) {
     DK.api('/api/reviews/waiting').then(function (w) {
       var old = main.querySelector('.hr-waitlist');
       if (old) old.remove();
-      if (!w || !w.count) return;
-      var p = el('section', 'panel hr-waitlist');
-      var h = el('h2', null, 'Waiting for you '), n = el('span', 'badge hr-count', String(w.count));
-      n.setAttribute('aria-label', w.count + ' review' + (w.count === 1 ? '' : 's') + ' waiting');
-      h.append(n); p.append(h);
-      w.for_you.forEach(function (r) {
-        var row = el('div', 'hr-row'), what = el('div', 'what');
-        what.append(el('b', null, r.title || r.doc), el('span', null, ' \u00b7 ' + r.asked_by + ' asked you to review it for ' + r.to_label));
-        row.append(what, el('div', 'meta', r.due ? 'due ' + r.due : 'no due date'));
-        var b = el('a', 'btn', 'Review\u2026'); b.href = '/docs/' + enc(r.doc) + '?review=1';
-        row.append(b); p.append(row);
-      });
+      if (!w || !w.team) return;        // a laptop or a single-user server: nobody asks, no list
+      var p = el('section', 'panel hr-waitlist'), head = el('header'), h = el('span', null, 'Waiting for you');
+      h.id = 'hr-wait-h'; p.setAttribute('aria-labelledby', 'hr-wait-h');
+      head.append(h);
+      if (w.count) {
+        var n = el('span', 'hr-count', String(w.count));
+        n.setAttribute('aria-label', w.count + ' review' + (w.count === 1 ? '' : 's') + ' waiting');
+        head.append(n);
+      }
+      head.append(el('span', 'r', 'Posts people asked you to review before they are published'));
+      p.append(head);
+      if (!w.count) {
+        var e = el('div', 'empty hr-empty');
+        e.append(el('b', null, 'Nothing is waiting for you'),
+          el('span', null, 'When someone asks you to review a post, it shows here, soonest due first.'));
+        p.append(e);
+      } else {
+        var table = el('table'), thead = el('thead'), tr = el('tr'), body = el('tbody');
+        [['Post', ''], ['Asked by', ''], ['Asked', 'hide-sm'], ['Publishes to', 'hide-sm'], ['Due', ''], ['', '']].forEach(function (c) {
+          var th = el('th', c[1] || null, c[0]); th.scope = 'col'; tr.append(th);
+        });
+        thead.append(tr);
+        w.for_you.forEach(function (r) { body.append(waitRow(r)); });
+        table.append(thead, body);
+        var wrap = el('div', 'hr-wtable'); wrap.append(table); p.append(wrap);
+      }
       main.insertBefore(p, before && before.parentNode === main ? before : main.firstChild);
     }, function () { /* no account or a laptop: no list */ });
   }
 
-  DK.humanReview = { load: load, section: section, waiting: waiting };
+  DK.humanReview = { load: load, section: section, waiting: waiting, startAsk: startAsk };
 })();

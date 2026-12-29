@@ -278,7 +278,10 @@ def test_an_error_after_the_server_started_stops_it(tmp_home, monkeypatch):
         raise OSError(28, "No space left on device")
     monkeypatch.setattr(start_cmd, "_link", boom)
     assert start_cmd.main(["--home", str(tmp_home), "--no-browser"]) == 1
-    assert serve_procs(tmp_home / "server.yaml") == []
+    # Windows: start waits on the venv's python.exe launcher; the interpreter under it may still be ending for a moment
+    # when main returns (seen as a leftover whose status is already 'terminated'). Give it that moment.
+    _, alive = psutil.wait_procs(serve_procs(tmp_home / "server.yaml"), timeout=10)
+    assert alive == []
     deadline = time.monotonic() + 10
     while postgres_of(tmp_home / ".state") and time.monotonic() < deadline:
         time.sleep(0.2)

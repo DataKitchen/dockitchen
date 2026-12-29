@@ -96,14 +96,16 @@ def test_mcp_raw_ported_before_delete():
 
 def tree(root: Path) -> dict[str, bytes]:
     """Every file under root (but .git and the server's own job folders, which a refused call never makes) and its
-    bytes."""
+    bytes. The change stamp (changestamp.py, which every `dockitchen` command replaces when it ends, read-only or not)
+    is a marker for readers, not workspace content: left out."""
     return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*"))
-            if p.is_file() and ".git" not in p.relative_to(root).parts}
+            if p.is_file() and ".git" not in p.relative_to(root).parts
+            and p.relative_to(root).parts[:2] != (".dockitchen", "stamp")}
 
 
 def sc(result: dict) -> dict:
-    """A result's object without the instance it names (checked separately)."""
-    return {k: v for k, v in result["structuredContent"].items() if k != "instance"}
+    """A result's object without the instance and tool set every result names (checked separately)."""
+    return {k: v for k, v in result["structuredContent"].items() if k not in ("instance", "tool_set")}
 
 
 def pause(server) -> None:

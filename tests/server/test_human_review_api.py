@@ -267,8 +267,8 @@ def test_browser_ask_and_accept(two, browser):
     b.locator(".hr-waitlist a", has_text="Review").click()
     b.locator('[data-f="hr-accept"]').wait_for()
     b.locator('[data-f="hr-accept"]').click()
-    b.locator(".hr-accepted").wait_for()
-    assert "Accepted by Bea" in b.locator(".hr-accepted").inner_text()
+    b.locator("#c-status", has_text="Accepted by Bea").wait_for()      # 0.7.1: the box closes on the yes
+    b.locator(".pubpanel").wait_for(state="detached")
     assert two.review()["state"]["kind"] == "accepted"
     assert not errors, errors
 
@@ -343,7 +343,8 @@ def test_browser_accept_covers_the_version_read(two, browser):
     assert two.review()["state"]["kind"] == "waiting" and not two.audit("review_accepted")
     b.locator('[data-f="hr-reread"]').click()
     b.locator('[data-f="hr-accept"]').click()
-    b.locator(".hr-accepted").wait_for()
+    b.locator("#c-status", has_text="Accepted by Bea").wait_for()      # 0.7.1: the box closes on the yes
+    b.locator(".pubpanel").wait_for(state="detached")
     (row,) = two.audit("review_accepted")
     assert row.fields["request"] == cid
     assert not errors, errors

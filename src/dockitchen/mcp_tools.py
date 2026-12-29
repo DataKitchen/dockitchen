@@ -619,7 +619,8 @@ def _body(key: str, name: str = "body.md") -> Callable[[dict], dict[str, str]]:
 
 
 _TOOLS = [
-    Tool("workspace", "The workspace: its root, documents folder, version and settings.", _obj({}),
+    Tool("workspace", "The workspace: its root, documents folder, version and settings. On a server, also `tools`: "
+         "the tools it offers you; one your client does not list means the client must reconnect.", _obj({}),
          lambda a: [["workspace"]], job=False, read_only=True),
     Tool("list_documents", "Every document: its template, main and current step, published targets, claim.",
          _obj({}), lambda a: [["docs"]], job=False, read_only=True),

@@ -149,6 +149,8 @@ def test_newer_saved_with_read_only(app, ws):
     data = yaml.safe_load(old)
     data["saved_with"] = "dockitchen 99.0.0"
     lock.write_text(yaml.safe_dump(data))
+    from dockitchen.app import docstate
+    docstate.changed()      # a hand edit: what serve's watcher does when it sees one (0.7.1 quick check, docstate.py)
     try:
         s = get(app, "/api/docs/draft").json()
         assert s["read_only"] is True and s["comments_enabled"] is False and s["claims_enabled"] is False
@@ -156,3 +158,4 @@ def test_newer_saved_with_read_only(app, ws):
         assert get(app, "/docs/draft/canvas/").status == 200          # still readable
     finally:
         lock.write_text(old)
+        docstate.changed()

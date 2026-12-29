@@ -87,7 +87,9 @@ def test_failed_keepalive_close_is_recovered(monkeypatch, caplog):
         time.sleep(1.5)
         share = (time.process_time() - cpu) / 1.5
         assert share < 0.5, f"the loop did not go idle: {share:.0%} of a core"
-        assert sum("close failed" in r.getMessage() for r in caplog.records) == 1
+        lines = [r.getMessage() for r in caplog.records if "close failed" in r.getMessage()]
+        assert len(lines) == 1, lines
+        assert "selector entry was: selectors.SelectorKey len=4 " in lines[0], lines   # for the next real occurrence
     finally:
         server.should_exit = True
         t.join(5)

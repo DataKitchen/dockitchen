@@ -12,14 +12,21 @@ person's name on it.
 
 ## Before anything
 
-Call `workspace` once at the start of a session. This skill is version 0.7.0.
+Call `workspace` once at the start of a session. This skill is version 0.7.1.
 
 - If the DocKitchen tools are not there (no `workspace`, `list_documents` ...), the server is not connected. Tell the
   user to add it and sign in: with the plugin, run `/plugin configure dockitchen@dockitchen`, enter the server's
   address (`server_url`, such as `https://dockitchen.example.com`) and restart Claude Code; without it,
   `claude mcp add --transport http dockitchen https://<their server>/mcp`. The first call opens the browser to sign in. Stop until the tools are there. The steps are in `docs/how-to/use-it-from-ai-tools.md`.
+- If `workspace`'s `tools` names a tool your DocKitchen tools lack, or any result's `tool_set` is not the tool set
+  the server's instructions name, the server was upgraded after your client loaded its tools: your tool list (and
+  the instructions) are from before. Tell the user to reconnect: in Claude Code, `/mcp`, pick the DocKitchen server,
+  Reconnect (or restart Claude Code); in another client, restart it or its connection to the server. Do not stand in
+  for a missing tool with others (such as single `edit` calls for `edit_many`) without saying so; ask whether to go
+  on before doing anything else.
 - If the result's `version` is not this skill's version, tell the user both. The server's version is its admin's to
-  change. To bring this skill in line, the user runs `claude plugin marketplace update dockitchen` then
+  change. When you were told to reconnect, that comes first: it brings the server's own copy of this skill. If they
+  still differ, the user brings this skill in line with `claude plugin marketplace update dockitchen` then
   `claude plugin update dockitchen@dockitchen`, and restarts. Ask whether to go on before doing anything else.
 - `agent_rules` names the workspace's own rules for agents; they win over this skill. You cannot read that file
   through the tools: if the user has it, follow it. If `agent_rules` is empty, or that file does not exist, there

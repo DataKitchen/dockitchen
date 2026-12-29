@@ -74,6 +74,9 @@
     src.__types = {};
     source = src;
     Object.keys(sourceTypes).forEach(function (t) { listen(src, t); });
+    // An event published before the stream opened (the page is drawn first) or while it was down reached no one:
+    // fetch the jobs again once it is open, or a job that started meanwhile never shows.
+    src.onopen = function () { if (sourceTypes.jobs) emit('jobs', null); };
     src.onerror = function () {          // reconnect after 1 s, always
       src.close();
       if (source === src) { source = null; setTimeout(function () { if (!source) open(); }, 1000); }
@@ -288,11 +291,12 @@
   };
 
   // ---------- document bar (top bar, document part) ----------
-  var bar = { action: null, publish: null, progress: null };
+  var bar = { action: null, publish: null, ask: null, progress: null };
   var docbar = {
     // set({title, status: {word, tone}, action, publish, progress}): only the keys given change
     //   action:   {label, primary?, disabled?: boolean|string (the string is the tooltip), run()} | null
     //   publish:  {visible, primary?, label?, disabled?: boolean|string, run?()} | null
+    //   ask:      {visible, disabled?: boolean|string, run?()} | null   (0.7.1: "Ask for a review…", a team server's)
     //   progress: {text, title?, label? (Cancel's accessible name), cancel()} | null
     set: function (o) {
       if ('title' in o) { var t = $('#c-title'); t.textContent = o.title || ''; t.title = o.title || ''; }
@@ -326,6 +330,15 @@
           pb.title = typeof p.disabled === 'string' ? p.disabled : '';
         }
       }
+      if ('ask' in o) {
+        bar.ask = o.ask || null;
+        var ab = $('#c-ask'), k = bar.ask;
+        ab.hidden = !(k && k.visible);
+        if (k) {
+          if (k.disabled) ab.setAttribute('aria-disabled', 'true'); else ab.removeAttribute('aria-disabled');
+          ab.title = typeof k.disabled === 'string' ? k.disabled : 'Ask someone to read it and say yes before it is published live';
+        }
+      }
       if ('progress' in o) {
         bar.progress = o.progress || null;
         var jp = $('#c-jprog'), jc = $('#c-jcancel'), g = bar.progress;
@@ -339,12 +352,13 @@
       }
     },
     clear: function () {
-      docbar.set({ title: '', status: null, action: null, publish: null, progress: null });
+      docbar.set({ title: '', status: null, action: null, publish: null, ask: null, progress: null });
     }
   };
   function wireDocbar() {
     $('#c-rb').onclick = function () { var a = bar.action; if (a && !a.disabled && a.run) a.run(); };
     $('#c-pub').onclick = function () { var p = bar.publish; if (p && !p.disabled && p.run) p.run(); };
+    $('#c-ask').onclick = function () { var k = bar.ask; if (k && !k.disabled && k.run) k.run(); };
     $('#c-jcancel').onclick = function () { var g = bar.progress; if (g && g.cancel) g.cancel(); };
   }
 
@@ -456,8 +470,8 @@
   }
 
   // ---------- workspace label (Design call 16c): name over "branch · state" ----------
-  function workspaceLabel() {
-    workspace(true).then(function (w) {
+  function workspaceLabel(fresh) {     // the first load shares the one answer (welcome.js asks too); an event asks again
+    workspace(fresh === true).then(function (w) {
       $('#ws-name').textContent = w.name || '';
       var v = $('#app-ver'); if (v && w.version) { v.textContent = 'v' + w.version; v.parentNode.title = 'DocKitchen ' + w.version; }
       var g = w.git || {};
@@ -480,7 +494,8 @@
     wireTopBar(); wireDocbar(); linkClicks(); account.show();
     themeIcon(); jobsSlot.setCount(0);
     workspaceLabel();
-    on('docs', workspaceLabel); on('site', workspaceLabel);
+    function again() { workspaceLabel(true); }
+    on('docs', again); on('site', again);
     started = true;
     firstRoute();
   }

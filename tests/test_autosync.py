@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from dockitchen import gitsync
+from dockitchen import gitsync, portable
 from dockitchen.cli import main
 
 DRAFT = "# A title\n\n## Intro\n\nSome words.\n\n## FAQ\n\nA question.\n"
@@ -639,8 +639,8 @@ def test_step_commit_leaves_comments_alone(capsys, ws):
 
 
 def test_sync_lock_is_reentrant_and_lent_to_children(ws, tmp_path):
-    """gitsync.lock: a process that holds it goes straight back in, and so does a process it starts; another process
-    waits for it."""
+    """gitsync.lock: a process that holds it goes straight back in, and so does a process it starts (its environment
+    from portable.dockitchen_env); another process waits for it."""
     import os
     import sys
     lock_file = Path(git(ws["root"], "rev-parse", "--absolute-git-dir").strip()) / gitsync.LOCK_FILE
@@ -650,7 +650,7 @@ def test_sync_lock_is_reentrant_and_lent_to_children(ws, tmp_path):
         with gitsync.lock(ws["root"]):
             assert lock_file.is_file()
         child = subprocess.run([sys.executable, "-c", probe, str(ws["root"])], capture_output=True, text=True,
-                               timeout=30)
+                               timeout=30, env=portable.dockitchen_env())
         assert child.stdout == "in\n", child.stderr
         env = {k: v for k, v in os.environ.items() if k != gitsync.ENV_LOCK}
         with pytest.raises(subprocess.TimeoutExpired):

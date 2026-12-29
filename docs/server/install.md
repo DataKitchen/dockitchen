@@ -52,13 +52,13 @@ admin hears about it. The server pushes the waiting commits again before its nex
 Install one release, pinned, as the service account:
 
 ```sh
-sudo -u dockitchen -H uv tool install git+https://github.com/DataKitchen/dockitchen@v0.7.0
+sudo -u dockitchen -H uv tool install git+https://github.com/DataKitchen/dockitchen@v0.7.1
 sudo -u dockitchen -H /opt/dockitchen/home/.local/bin/dockitchen --version
 ```
 
 If the host cannot reach GitHub or PyPI, download the wheel elsewhere (from PyPI or the GitHub release), copy it
 over and install the file instead: `uv tool install ./dockitchen-0.5.3-py3-none-any.whl`. Add extras the same way when
-the server uses an API backend: `uv tool install "dockitchen[anthropic] @ git+https://github.com/DataKitchen/dockitchen@v0.7.0"`.
+the server uses an API backend: `uv tool install "dockitchen[anthropic] @ git+https://github.com/DataKitchen/dockitchen@v0.7.1"`.
 
 `uv tool install` puts the package in one virtualenv per account. To run two instances on different releases, give
 each its own virtualenv instead:
@@ -66,7 +66,7 @@ each its own virtualenv instead:
 ```sh
 sudo -u dockitchen -H uv venv /opt/dockitchen/venvs/team
 sudo -u dockitchen -H uv pip install --python /opt/dockitchen/venvs/team \
-  git+https://github.com/DataKitchen/dockitchen@v0.7.0
+  git+https://github.com/DataKitchen/dockitchen@v0.7.1
 ```
 
 ## Lay out the instance
@@ -195,8 +195,8 @@ and keep the extras you had. `dockitchen-ghost` is not on PyPI yet, so it comes 
 
 ```sh
 sudo -u dockitchen -H uv tool install --force \
-  "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.7.0" \
-  --with "git+https://github.com/DataKitchen/dockitchen@v0.7.0#subdirectory=plugins/dockitchen-ghost"
+  "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.7.1" \
+  --with "git+https://github.com/DataKitchen/dockitchen@v0.7.1#subdirectory=plugins/dockitchen-ghost"
 ```
 
 With a virtualenv per instance: `uv pip install --python /opt/dockitchen/venvs/team <plugin>`. Check what the server
@@ -260,14 +260,27 @@ restarts after a crash (not after a refusal, exit 2), and is hardened: the syste
 the workspace and the account's home, and `~/.ssh` stays read only. It refuses a path with a space, a second unit for
 the same instance with another configuration, and a port another installed instance uses. With `--venv DIR` it runs
 the package in that virtualenv instead of the one you ran it from. On `systemctl stop` or `restart` the unit
-(`KillMode=mixed`) sends SIGTERM to the server alone: it stops its job queue, then its Postgres. A unit written by 0.6.1
-or earlier lets systemd stop Postgres first; install the unit again to get the new one.
+(`KillMode=mixed`) sends SIGTERM to the server alone: it stops taking jobs from its queue, waits up to 60 seconds for
+the running jobs to end, stops those still running (each with everything it started), then stops its Postgres. A job
+it stopped runs again from the start after the next start; one that had already committed a step is marked lost
+instead, its commit kept. A publish or unpublish job it stopped is marked lost and never runs again on its own, since
+it may have reached the destination already: check the destination before you publish again. Whatever is left when
+the server exits gets SIGKILL, so the unit gives the stop 150 seconds (`TimeoutStopSec=150`); the server cuts its own
+stop off at 120, and fits its wait for jobs inside the unit's real stop timeout. A unit written by 0.6.1 or earlier lets
+systemd stop Postgres first, and one written by 0.7.0 or earlier gives the stop only systemd's default 90 seconds (the
+server then waits less for its jobs and logs a warning at start); install the unit again to get the new one.
+
+The server waits for and stops its jobs only when systemd runs it directly: the unit's `ExecStart` is
+`dockitchen serve` itself. In a container (Docker or Podman), or in a unit whose `ExecStart` is a shell that runs
+serve without `exec`, it doesn't, and a job still running when the server exits is killed with it. Set
+`DOCKITCHEN_STOP_JOBS=1` in the server's environment to turn it on there; give the container's stop timeout
+(`docker stop -t`, `podman stop -t`) at least 120 seconds to cover it.
 
 Run the two printed commands, then check it:
 
 ```sh
 sudo journalctl -u dockitchen-team.service -n 20     # ends with: ready team 8080
-curl -s http://127.0.0.1:8080/api/version            # {"version":"0.7.0","instance":"team","draining":false}
+curl -s http://127.0.0.1:8080/api/version            # {"version":"0.7.1","instance":"team","draining":false}
 ```
 
 On macOS, run `dockitchen serve service install --config <file>` as the account itself. It writes

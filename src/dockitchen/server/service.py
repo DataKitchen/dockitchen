@@ -25,6 +25,62 @@ UNIT_DIR_ENV = "DOCKITCHEN_UNIT_DIR"
 SYSTEM_UNIT_DIR = Path("/etc/systemd/system")
 ENV_DIR = Path("/etc/dockitchen")
 LABEL_PREFIX = "io.dockitchen.dockitchen-"
+# How long systemd (TimeoutStopSec) lets a stop take before it SIGKILLs what is left: above serve's own bound
+# (server.STOP_LIMIT_S, 120 s), which covers the wait for running jobs (0.7.1).
+TIMEOUT_STOP_S = 150
+
+
+_SPAN = re.compile(r"(\d+(?:\.\d+)?)\s*(us|ms|s|min|h|d)")
+_SPAN_S = {"us": 1e-6, "ms": 1e-3, "s": 1.0, "min": 60.0, "h": 3600.0, "d": 86400.0}
+
+
+def parse_timespan(text: str) -> float | None:
+    """Seconds in a systemd time span as `systemctl show` prints it ("2min 30s", "500ms", "infinity"), with or
+    without its `Name=` prefix; None when it is not one."""
+    value = text.strip().split("=", 1)[-1].strip()
+    if value == "infinity":
+        return float("inf")
+    parts = value.split()
+    if not parts:
+        return None
+    total = 0.0
+    for part in parts:
+        m = _SPAN.fullmatch(part)
+        if m is None:
+            return None
+        total += float(m.group(1)) * _SPAN_S[m.group(2)]
+    return total
+
+
+def unit_of_cgroup(text: str) -> tuple[str, bool] | None:
+    """The systemd service this process runs in, from /proc/self/cgroup's text: (unit, whether it is a user unit);
+    None outside a service."""
+    for line in text.splitlines():
+        path = line.split(":", 2)[-1]
+        name = path.rstrip("/").rsplit("/", 1)[-1]
+        if name.endswith(".service") and "@" not in name:
+            return name, "/user@" in path
+    return None
+
+
+def unit_stop_timeout() -> float | None:
+    """This process's systemd unit's TimeoutStopSec in seconds (0.7.1 server review, S2): read from the unit systemd
+    has now (`systemctl show`, at most 3 s), so a unit reinstalled and reloaded since the start counts. None when
+    it cannot be read (not under systemd, no systemctl, a refusal)."""
+    import subprocess
+    try:
+        found = unit_of_cgroup(Path("/proc/self/cgroup").read_text())
+    except OSError:
+        return None
+    if found is None:
+        return None
+    unit, user = found
+    try:
+        p = subprocess.run(["systemctl", *(["--user"] if user else []), "show", "-p", "TimeoutStopUSec", unit],
+                           capture_output=True, text=True, timeout=3, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return parse_timespan(p.stdout) if p.returncode == 0 else None
 EXIT_REFUSED = 2                    # run()'s exit for a refusal, which a restart cannot fix (no owner, port taken, ...)
 
 
@@ -85,9 +141,11 @@ def render_systemd(cfg: config_mod.ServerConfig, venv: Path, config: Path, *, ac
         lines += [f"User={account}", f"EnvironmentFile={env_file(cfg.instance)}"]
     lines += [f"ExecStart={shlex.join(_exec_args(venv, config))}",
               "Restart=on-failure", "RestartSec=5",
-              # SIGTERM to serve alone: it stops its executor, then Postgres, itself; what is left after it exits
-              # gets SIGKILL. The default (control-group) stopped Postgres first, under a running executor (0.6.2).
+              # SIGTERM to serve alone: it stops its executor, waits for its running jobs (then stops them), and
+              # stops Postgres, itself; what is left after it exits gets SIGKILL. The default (control-group) stopped
+              # Postgres first, under a running executor (0.6.2), and killed the jobs mid-write.
               "KillMode=mixed",
+              f"TimeoutStopSec={TIMEOUT_STOP_S}",     # 0.7.1: the default 90 s would SIGKILL a stop waiting for jobs
               f"RestartPreventExitStatus={EXIT_REFUSED}"]       # a refusal (no owner yet, port taken) is not retried
     if account:
         protect = "read-only" if _under_home(venv, config, cfg.state_dir, cfg.workspace, home) else "yes"

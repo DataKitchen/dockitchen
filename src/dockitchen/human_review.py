@@ -16,7 +16,8 @@ accept|changes`), recorded like a publish step: no model call, its run's documen
 Its front matter: `answer`, `request`, `to`, `reviewer`, `reviewer_name`, `asked_by`, `note` (changes), and the
 fingerprint of what the reviewer read: `reviewed` (the step whose text it is), `reviewed_run` (that step's run),
 `doc_sha` (the rendered text, title included), `images_sha` (every image file the text shows) and `settings_sha`
-(the publish settings, resolved for the destination as the publish will resolve them).
+(the publish settings, resolved for the destination as the publish will resolve them). `fixes` (0.7.1) lists the
+reviewer's typo fixes made while it waited (edit steps marked `review_fix: <request>`), for the canvas to name.
 
 **A yes covers** a live publish of one step to one destination when the publish's text step (the pinned step, looking
 through publish and human-review steps, which hold no text of their own) is the reviewed step at the same run, and
@@ -555,6 +556,14 @@ def _record(doc: str, c, answer: str, version: str, note: Optional[str]) -> str:
         extra["settings"] = asked
     if note:
         extra["note"] = note
+    chain, s = set(), main        # the accepted version and the steps it stands on
+    while s in by and s not in chain:
+        chain.add(s)
+        s = by[s].after
+    fixes = [s.id for s in by.values() if s.id in chain and s.action == "edit"
+             and (s.extra or {}).get("review_fix") == c.id]
+    if fixes:       # 0.7.1: the hand edits made in the review panel while it waited, in the version accepted (a fix on
+        extra["fixes"] = sorted(fixes)      # a side branch is not in it); the canvas names each fix's own author
     body = (f"Accepted by {who} for {label(to)}.\n" if answer == "accepted"
             else f"Changes asked for by {who}:\n\n{note}\n")
     st = Step(id=sid, after=main, action=ACTION, model=None, body=body, extra=extra,

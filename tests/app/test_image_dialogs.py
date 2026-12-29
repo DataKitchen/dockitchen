@@ -60,7 +60,7 @@ def _holes(f, doc: str) -> None:
 @pytest.fixture(scope="module")
 def iws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("imagedialogs"))
-    for doc in ("plain", "add-file", "add-url", "add-big", "made", "fresh", "rm", "rm-dbl"):
+    for doc in ("plain", "add-file", "add-url", "add-big", "made", "fresh", "rm", "rm-dbl", "redraw"):
         _drafted(f, doc)
     for doc in ("holes", "holes-ro", "holes-stale", "holes-old", "holes-rm"):
         _holes(f, doc)
@@ -81,6 +81,7 @@ def iws(tmp_path_factory):
     _js(f, "add-image", "holes-old", "--target=p1", f"--file={png}", "--alt=One dot")
     _js(f, "add-image", "rm", "--target=p1", f"--file={png}", "--alt=A dot to remove")
     _js(f, "add-image", "rm-dbl", "--target=p1", f"--file={png}", "--alt=A dot clicked twice")
+    _js(f, "add-image", "redraw", "--target=p1", f"--file={png}", "--alt=A dot under a still pointer")
     f.responses.write_text("[]")
     env = {**os.environ, **f.env}
     for args in (("add", "-A"), ("commit", "-q", "-m", "image documents")):
@@ -362,6 +363,46 @@ def test_remove_a_missing_image_box(page, iproc, iws):
     page.wait_for_timeout(500)
     f.click(".imgcf button.pri")
     f.wait_for_function("() => !document.querySelector('#insp figure.imgmiss')", timeout=30000)
+
+
+def test_a_redraw_under_a_still_pointer_keeps_the_buttons_on_their_block(page, iproc, iws):
+    """The picture is taller than the panel, so pointing at it scrolls the text. A live refresh redraws the panel while
+    the pointer stands still: the text keeps its place, and the Image button stays on the picture. (It used to jump
+    back to the top, so the paragraph that slid under the pointer took the button: its dialog has no Remove.)"""
+    f = open_settled(page, iproc, "/docs/redraw")
+    wait_image(f, "A dot under a still pointer")
+    f.evaluate("() => document.addEventListener('mousemove', (e) => { window.__pt = [e.clientX, e.clientY]; })")
+    f.hover("#insp figure.fig.blk")
+    f.wait_for_selector('button.pimg[aria-label="Image at this image"]:not([hidden])')
+    top = f.evaluate("document.getElementById('ibody').scrollTop")
+    assert top > 0                                                           # pointing at it scrolled the text
+    for _ in range(2):
+        page.evaluate("() => DK.emit('doc', {doc: 'redraw'})")           # what a doc event from the server does
+        settled(page)                                                        # the refresh and its comment list
+        page.wait_for_timeout(500)                                           # the browser's mouseover after the redraw
+        assert f.evaluate("document.getElementById('ibody').scrollTop") == top
+        assert shown(f, 'button.pimg[aria-label="Image at this image"]')
+    # the text slides under the still pointer (a bar that appears above it): the browser's mouseover comes from the
+    # same place, over another block, and must not take the buttons there
+    # (one task, so no redraw of the page's own comes in between)
+    moved = f.evaluate("""() => {
+      const s = document.createElement('div'); s.id = 'spacer';
+      document.getElementById('ibody').style.overflowAnchor = 'none';                 // as at the top of the text
+      document.querySelector('#ibody .read').prepend(s);
+      for (let h = 250; h <= 600; h += 10) {          // a slide that leaves another block (not a gap) under the pointer
+        s.style.height = h + 'px';
+        const hit = document.elementFromPoint(...window.__pt), b = hit && hit.closest('.blk');
+        if (b && b.tagName !== 'FIGURE') { b.replaceWith(b.cloneNode(true)); return b.dataset.pid; }
+      }
+      return null; }""")
+    assert moved, "no slide put another block under the pointer"
+    page.wait_for_timeout(500)
+    assert shown(f, 'button.pimg[aria-label="Image at this image"]')
+    # (a later redraw may have dropped the spacer already)
+    f.evaluate("() => { document.getElementById('spacer')?.remove(); document.getElementById('ibody').style.overflowAnchor = ''; }")
+    open_image(f)
+    assert choices(f) == ["own", "remove"]
+    f.click(".imgcf button:has-text('Cancel')")
 
 
 def test_a_fast_double_click_on_remove_does_not_remove(page, iproc, iws):

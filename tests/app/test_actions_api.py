@@ -20,7 +20,8 @@ from .workspace import _answers, _drafted, _js, build_app_ws
 @pytest.fixture(scope="module")
 def ws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("actionsapi"))
-    for doc in ("prunable", "textdoc", "commented", "stopper", "handpicked", "reverting"):
+    for doc in ("prunable", "textdoc", "commented", "stopper", "handpicked", "reverting", "clashing", "clashing2",
+                "clashing3", "batched"):
         _drafted(f, doc)
     _drafted(f, "applied")                       # a review whose points an apply-review step already applied
     review = _js(f, "add", "applied", "review", "--reviewers", "editor")["step"]
@@ -137,33 +138,152 @@ def test_rebuild_edits_and_comments(ws, app, started):
     assert out["estimate_calls"] == 1
     (job,) = started.jobs
     assert job["tool"] == "rebuild" and job["estimate"] == 1
-    assert job["calls"] == [
-        ["add", doc, "edit", "--scope=paragraph", "--target=p1", "--after=s001", "--body-file={file:edit-1.md}"],
-        ["run", doc, "{step}"],
-        ["add", doc, "edit", "--scope=paragraph", "--target=p2", "--after={step}", "--body-file={file:edit-2.md}"],
+    assert job["calls"] == [      # two paragraphs edited: one batch edit step (0.7.1), as the MCP edit_many makes
+        ["add", doc, "edit", "--scope=paragraphs", "--after=s001", "--body-file={file:edits-1.yaml}"],
         ["run", doc, "{step}"],
         ["add", doc, "revise", "--scope=document", "--after={step}", "--set", f'comments=["{c["id"]}"]',
          "--body-file={file:comments.md}"],     # the ids kept on the step (0.6.1): Changes in this step names them
         ["run", doc, "{step}"],
         ["comment", "resolve", doc, c["id"]]]          # resolved right after the revise has run
-    assert job["files"]["edit-1.md"] == "First hand edit." and job["files"]["edit-2.md"] == "Second hand edit."
+    from dockitchen.engine import edits
+    assert [(e["target"], e["text"]) for e in edits.entries(job["files"]["edits-1.yaml"])] == [
+        ("p1", "First hand edit."), ("p2", "Second hand edit.")]
     assert '1. On p1 ("Some words."): Say who it is for.' in job["files"]["comments.md"]
 
 
 def test_rebuild_edits_all_go_on_the_current_draft(ws, app, started):
-    """Step 2.6 Task 34: every hand edit goes on the current draft, each chained onto the one before, never after the
-    step it was made on (which branched the document without anyone asking). This replaces Step 2.5's rule that edits
-    chain per draft. An edit on a step that never ran is refused, and nothing starts."""
+    """Step 2.6 Task 34: every hand edit goes on the current draft, never after the step it was made on (which
+    branched the document without anyone asking). This replaces Step 2.5's rule that edits chain per draft. Since
+    0.7.1 two or more go in one batch edit step on it. An edit on a step that never ran is refused, and nothing
+    starts."""
     doc = "commented"
     _ok(post(app, f"/api/docs/{doc}/rebuild", {"edits": [
         {"step": "s001", "target": "p1", "text": "a"}, {"step": "s001", "target": "p2", "text": "b"}]}))
     (job,) = started.jobs
     afters = [next(a for a in c if a.startswith("--after=")) for c in job["calls"] if c[:3] == ["add", doc, "edit"]]
-    assert afters == ["--after=s001", "--after={step}"]
+    assert afters == ["--after=s001"]
     assert job["estimate"] is None                      # hand edits only: no model call
     r = post(app, f"/api/docs/{doc}/rebuild", {"edits": [{"step": "s002", "target": "p1", "text": "c"}]})
     assert r.status == 409 and r.json()["error"].startswith("s002 is not a step of commented that has run"), r.text
     assert len(started.jobs) == 1
+
+
+def test_rebuild_one_edit_stays_a_single_edit(ws, app, started):
+    """One paragraph edited: the plain single edit step, exactly as before 0.7.1."""
+    doc = "commented"
+    _ok(post(app, f"/api/docs/{doc}/rebuild", {"edits": [{"step": "s001", "target": "p2", "text": "Only this."}]}))
+    (job,) = started.jobs
+    assert job["calls"] == [
+        ["add", doc, "edit", "--scope=paragraph", "--target=p2", "--after=s001", "--body-file={file:edit-1.md}"],
+        ["run", doc, "{step}"]]
+    assert job["files"] == {"edit-1.md": "Only this."}
+
+
+def test_rebuild_of_two_edits_runs_one_batch_step(ws, app):
+    """The job really runs: one edit step for both paragraphs, labelled with them, each paragraph as typed. A comment
+    choice in the same Rebuild is filed after it."""
+    from dockitchen.app.api.new import _phrase
+    from dockitchen.engine.steps import list_steps
+    from dockitchen.engine.store import latest_document
+    doc = "batched"
+    _changed_under(ws, doc, "p2")
+    out = _ok(post(app, f"/api/docs/{doc}/rebuild", {"edits": [
+        {"step": "s001", "target": "p1", "text": "First, by hand."},
+        {"step": "s001", "target": "p2", "text": "Second, made a comment.", "on_conflict": "comment"}]}))
+    deadline = time.time() + 120
+    while jobs.status(out["job"], ws.root)["status"] in ("running", "queued") and time.time() < deadline:
+        time.sleep(0.3)
+    st = jobs.status(out["job"], ws.root)
+    assert st["status"] == "done" and len(st["added_steps"]) == 1, st
+    (sid,) = st["added_steps"]
+    step = next(s for s in list_steps(doc) if s.id == sid)
+    assert (step.scope, step.target) == ("paragraph", "p1")              # one paragraph applied: a single edit
+    assert latest_document(doc, sid).get("p1").text == "First, by hand."
+    (c,) = _ok(post(app, f"/api/docs/{doc}/comment.list"))["comments"]
+    assert c["target"] == "p2" and "Second, made a comment." in c["body"]
+    _ok(post(app, f"/api/docs/{doc}/comment.resolve", {"id": c["id"]}))
+    out = _ok(post(app, f"/api/docs/{doc}/rebuild", {"edits": [
+        {"step": sid, "target": "p1", "text": "Uno."}, {"step": sid, "target": "p2", "text": "Dos."}]}))
+    deadline = time.time() + 120
+    while jobs.status(out["job"], ws.root)["status"] in ("running", "queued") and time.time() < deadline:
+        time.sleep(0.3)
+    st = jobs.status(out["job"], ws.root)
+    assert st["status"] == "done" and len(st["added_steps"]) == 1, st
+    (sid,) = st["added_steps"]
+    step = next(s for s in list_steps(doc) if s.id == sid)
+    assert (step.scope, step.target) == ("paragraphs", "p1,p2")
+    d = latest_document(doc, sid)
+    assert (d.get("p1").text, d.get("p2").text) == ("Uno.", "Dos.")
+    assert _phrase(step) == "Edited p1, p2 by hand"
+
+
+def test_rebuild_edit_groups():
+    """How a Rebuild's edits become steps: batches of at most edits.MAX, a target that cannot be in a batch (or a
+    paragraph named twice) on its own or in the next batch, a group of one a plain single edit."""
+    from dockitchen.app.api.actions import _edit_groups
+    from dockitchen.engine import edits
+    many = [(f"p{i}", "x") for i in range(1, 121)]
+    assert [len(g) for g in _edit_groups(many)] == [edits.MAX, edits.MAX, 20]
+    assert _edit_groups([("p1", "a")]) == [[("p1", "a")]]
+    assert _edit_groups([("p1", "a"), ("first-paragraph", "b"), ("p2", "c"), ("p3", "d")]) == [
+        [("p1", "a")], [("first-paragraph", "b")], [("p2", "c"), ("p3", "d")]]
+    assert _edit_groups([("p1", "a"), ("p2", "b"), ("p1", "c")]) == [[("p1", "a"), ("p2", "b")], [("p1", "c")]]
+    assert _edit_groups([("img:x", "a"), ("img:x.caption", "b")]) == [[("img:x", "a")], [("img:x.caption", "b")]]
+
+
+def _changed_under(ws, doc: str, target: str = "p1") -> None:
+    """Someone else's edit of `target` after s001, so an edit based on s001 meets it."""
+    step = _js(ws, "add", doc, "edit", "--scope", "paragraph", "--target", target, "--body", "Theirs.")["step"]
+    _js(ws, "run", doc, step)
+
+
+def test_rebuild_files_a_comment_choice_from_the_job_after_the_edit(ws, app, started, cli):
+    """An edit made a comment (on_conflict: comment) is filed by the job, after the edit step has run: a Rebuild that
+    does not start, or whose edit fails, files none, so sending it again cannot file it twice (as edit_many)."""
+    doc = "clashing"
+    _changed_under(ws, doc)
+    out = _ok(post(app, f"/api/docs/{doc}/rebuild", {"edits": [
+        {"step": "s001", "target": "p1", "text": "Mine.", "on_conflict": "comment"},
+        {"step": "s001", "target": "p2", "text": "Mine too."}]}))
+    assert out["comments"] == [{"paragraph": "p1", "target": "p1"}]
+    assert not any(argv[:2] == ["comment", "add"] for argv in cli)          # nothing filed while planning
+    assert _ok(post(app, f"/api/docs/{doc}/comment.list"))["comments"] == []
+    (job,) = started.jobs
+    head = job["calls"][0][5]
+    assert head.startswith("--after=") and head != "--after=s001"
+    assert job["calls"] == [
+        ["add", doc, "edit", "--scope=paragraph", "--target=p2", head, "--body-file={file:edit-1.md}"],
+        ["run", doc, "{step}"],
+        ["comment", "add", doc, "--body-file={file:comment-1.md}", "--target=p1"]]
+    assert "Mine." in job["files"]["comment-1.md"] and "Mine." not in json.dumps(job["calls"])
+
+
+def test_rebuild_comment_choice_before_a_revise_keeps_the_revise_on_the_draft(ws, app, started):
+    """Edits that all became comments, with open comments to apply: the comments are filed as the job's first calls,
+    and the revise goes on the current draft (no {step} from a call before)."""
+    doc = "clashing3"
+    _changed_under(ws, doc)
+    c = _ok(post(app, f"/api/docs/{doc}/comment.add", {"body": "Tighter.", "step": "s001"}))["comment"]
+    _ok(post(app, f"/api/docs/{doc}/rebuild", {"comments": [c["id"]], "edits": [
+        {"step": "s001", "target": "p1", "text": "Mine.", "on_conflict": "comment"}]}))
+    (job,) = started.jobs
+    assert [x[:3] for x in job["calls"]] == [["comment", "add", doc], ["add", doc, "revise"], ["run", doc, "{step}"],
+                                             ["comment", "resolve", doc]]
+    assert not any(a.startswith("--after=") for a in job["calls"][1])
+    _ok(post(app, f"/api/docs/{doc}/comment.resolve", {"id": c["id"]}))
+
+
+def test_rebuild_with_only_comment_choices_files_them_at_once(ws, app, started):
+    """Nothing to run (every edit taken or made a comment): the comments are filed at once, no job, their ids answered
+    as before."""
+    doc = "clashing2"
+    _changed_under(ws, doc)
+    out = _ok(post(app, f"/api/docs/{doc}/rebuild", {"edits": [
+        {"step": "s001", "target": "p1", "text": "Mine.", "on_conflict": "comment"}]}))
+    assert out["job"] is None and not started.jobs
+    (cid,) = out["comments"]
+    (c,) = _ok(post(app, f"/api/docs/{doc}/comment.list"))["comments"]
+    assert c["id"] == cid and c["target"] == "p1" and "Mine." in c["body"]
 
 
 def test_rebuild_with_comments_and_picks_order(ws, app, started):

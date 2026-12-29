@@ -15,7 +15,8 @@
    sentences it would take out: POST /api/docs/<doc>/slot.remove records it as a hand edit and the box checks again.
 
    On a team server the box starts with the human review (0.7, review.js: DK.humanReview.section): ask for a review,
-   or, for anyone but the one who asked, Accept, Accept and publish, Ask for changes. */
+   or, for anyone but the one who asked, Accept, Accept and publish, Ask for changes. The top bar's "Ask for a
+   review…" (0.7.1) opens the box with {ask: true}: its Ask form opens as soon as the review state has loaded. */
 (function () {
   'use strict';
   var DK = window.DK, el = DK.el;
@@ -324,6 +325,10 @@
       var info = both[0];
       if (P !== p) return;
       p.info = info; p.hr = both[1];
+      if (p.askOnOpen) {          // the top bar's Ask for a review… (0.7.1): the same form as the box's own button
+        p.askOnOpen = false;
+        if (p.hr && p.hr.team && !p.hr.request && DK.humanReview) { draw(p); DK.humanReview.startAsk(p); return; }
+      }
       if (p.sent) {                      // done when the job has run and finished (or the request is no longer pending)
         var live = p.sentJob ? !!info.running : info.history.some(function (h) { return h.pending; });
         if (live) p.saw = true;
@@ -381,8 +386,9 @@
     view.append(node);
     fit(node);
     var p = { doc: doc, head: payload && payload.head || null, node: node, body: body, info: null, choice: null, notes: '', sent: null, error: null,
-      confirming: false, busy: false, opener: document.activeElement };
+      confirming: false, busy: false, opener: document.activeElement, askOnOpen: !!(payload && payload.ask) };
     p.redraw = function () { draw(p); }; p.reload = function () { return reload(p); };
+    p.close = function () { if (P === p) close(); };
     P = p;
     p.onDoc = function (d) { if (P === p && d && d.doc === p.doc) reload(p); };
     p.onJobs = function () { if (P === p) reload(p); };

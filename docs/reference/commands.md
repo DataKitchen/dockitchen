@@ -316,7 +316,13 @@ document, a target named twice (an image and its caption count as one), a headin
 50 are refused (exit 2) and nothing is written. Then `dockitchen run <doc> <step>` applies them all in one run. When a
 replay finds that any target changed underneath the step, it stops as an edit conflict naming every changed target;
 `keep-edit` re-pins every entry, `edit-to-revise` turns the batch into a revise of the whole document, and `retarget` is
-refused. The MCP tool `edit_many` makes this step.
+refused. When a target is gone from the document, the replay stops with `missing-target` naming it, and `keep-edit`
+alone refuses: `dockitchen keep-edit <doc> <step> --drop-missing` (0.7.1) drops the entries whose target is gone,
+re-pins the rest and records the dropped targets on the step (`dropped:`, and `dropped` in its `--json`); when every
+target is gone it refuses, so turn the step into a revise or drop it. Each entry's text comes back exactly as given
+(a text YAML would change, such as one with NEL, U+0085, is written double-quoted), with CRLF and a lone CR made LF
+as in a single edit's body. The MCP tool `edit_many` makes this
+step, and so does the app's Rebuild when you edited two or more paragraphs (one paragraph stays a single edit).
 
 ### `dockitchen add-image`
 
@@ -1180,8 +1186,11 @@ On its first start it asks on the terminal for the owner account (email, name, p
 terminal, make it first with `dockitchen serve --config FILE admin add <email> --password-stdin`, or the server exits 2.
 It prints `ready <instance> <port>` once it listens; open `http://127.0.0.1:<port>` and sign in. Ctrl-C (or SIGTERM)
 stops it (exit 0): it stops taking jobs from the queue at once, waits up to 10 seconds for open connections, then
-stops its Postgres. A stop that takes more than 80 seconds is cut off: Postgres is stopped and serve exits 1. A job
-that is running goes on in its own process and its result shows in Jobs at the next start. A
+stops its Postgres. A stop that takes more than 120 seconds is cut off: Postgres is stopped and serve exits 1. A job
+that is running goes on in its own process and its result shows in Jobs at the next start. Under systemd (the unit
+`serve service install` writes), whose stop kills whatever serve leaves behind, serve instead waits up to 60 seconds for
+the running jobs to end and stops those still running; a job it stopped runs again from the start at the next start
+(one that had committed a step is marked lost, its commit kept). A
 second server on the same state folder, or on a port another instance holds, exits 2 naming it. It takes no `--json`.
 Every line it logs to stderr starts with a timestamp (0.7). `kill -USR1 <serve pid>` writes every thread's stack to
 that log and leaves the server running (not on Windows); see
@@ -1358,7 +1367,7 @@ DocKitchen supports Windows with Python 3.11 or later. The GitHub Action, `docki
 `type: file` template inputs and a server's background jobs are not yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
 macOS and Linux), and a write of `job.json` can meet a sharing violation while another process reads it (it is
 retried for half a second). Install it as on any system
-(`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.7.0`); `git` must be on `PATH`, as must `gh` or `glab` for the
+(`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.7.1`); `git` must be on `PATH`, as must `gh` or `glab` for the
 commands that use them.
 
 - The `dockitchen` command works with no setting of yours: on Windows, when Python is not in UTF-8 mode, it runs itself

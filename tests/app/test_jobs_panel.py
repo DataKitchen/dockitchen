@@ -474,6 +474,34 @@ def test_counts_update_on_events(app, jws):
     assert app.inner_text("#jobcount-s") == ""
 
 
+def test_a_job_that_starts_before_the_event_stream_connects_still_counts(page, jproc, jws):
+    """The page is drawn (and has fetched /api/jobs) before /api/events is open: a `jobs` event published in between
+    reaches no one. When the stream opens the page fetches the jobs again, so a job that started then still shows."""
+    page.context.add_init_script("""(() => {
+      const Real = window.EventSource;
+      window.__dkStreamOpen = false;
+      window.EventSource = function (url, opts) {          // a slow first connection: the stream opens 2.5 s late
+        const self = this, real = { readyState: 0 };
+        let src = null, handlers = [];
+        setTimeout(() => {
+          src = new Real(url, opts);
+          handlers.forEach(([t, fn]) => src.addEventListener(t, fn));
+          src.onopen = (e) => { window.__dkStreamOpen = true; if (self.onopen) self.onopen(e); };
+          src.onerror = (e) => { if (self.onerror) self.onerror(e); };
+        }, 2500);
+        this.addEventListener = (t, fn) => { handlers.push([t, fn]); if (src) src.addEventListener(t, fn); };
+        this.close = () => { if (src) src.close(); };
+      };
+    })()""")
+    open_app(page, jproc, "/documents")
+    page.wait_for_function("() => window.DK && DK.jobs")
+    assert page.inner_text("#jobcount") == "· none running"
+    hand_job(jws.root)
+    time.sleep(2.0)                  # the watcher (every 1 s) has published its event to no one
+    assert not page.evaluate("window.__dkStreamOpen")
+    page.wait_for_function("() => document.querySelector('#jobcount').textContent === '· 1 running'", timeout=15000)
+
+
 @pytest.mark.parametrize("width", [1440, 760, 390])
 def test_like_mockup_shots(page, jproc, jws, width):
     hand_job(jws.root, log=lines(20, 20, 20, 20, 20), estimate=9)

@@ -36,8 +36,11 @@ def dockitchen_cmd(*argv: str, module: str = "dockitchen.cli", fn: str = "main")
 def dockitchen_env(env: dict | None = None) -> dict:
     """A copy of `env` (default: this process's) for a `dockitchen_cmd` launch: PYTHONPATH keeps only its absolute
     entries. Python turns an empty, `.` or relative entry (`$PYTHONPATH:/x` with PYTHONPATH unset gives one) into the
-    current folder, or a folder under it, before LAUNCHER runs, and imports `sitecustomize` from there at startup."""
-    out = dict(os.environ if env is None else env)
+    current folder, or a folder under it, before LAUNCHER runs, and imports `sitecustomize` from there at startup.
+    $DOCKITCHEN_GIT_LOCK names the git sync locks the calling thread holds, and nothing when it holds none
+    (gitsync.child_env): the child of a thread that holds one goes straight in, any other child waits."""
+    from dockitchen import gitsync
+    out = gitsync.child_env(os.environ if env is None else env)
     parts = [p for p in out.get("PYTHONPATH", "").split(os.pathsep) if p and os.path.isabs(p)]
     if parts:
         out["PYTHONPATH"] = os.pathsep.join(parts)

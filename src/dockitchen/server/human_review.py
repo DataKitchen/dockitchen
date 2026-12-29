@@ -13,7 +13,8 @@ and MCP (mcp_http: `request_review`, `reviews_waiting`, `review_cancel`, `review
   without an ID the message names them. Every workspace `notify:` rule that hears `request` (or the review events)
   and every server rule that lists a review event gets it, with a link to the post.
 - **Audit.** `review_requested`, `review_accepted` (with the step), `review_changes_asked`, `review_cancelled`,
-  `review_moved`; the publish an Accept and publish starts has its own `publish` row.
+  `review_moved`, `review_fixed` (0.7.1: a typo fix in the review box, app/api/review.py; `fixer` says who may);
+  the publish an Accept and publish starts has its own `publish` row.
 """
 from __future__ import annotations
 
@@ -197,6 +198,26 @@ def answer(cfg, root, session, requester, account, doc: str, cid: str, what: str
                      to=(c.get("review") or {}).get("to"), asked_by=c.get("author"))
         _send(cfg, root, "review_changes", doc, c, tag=_asker(session, c), by_name=requester.name)
     return out
+
+
+def fixer(cfg, session, requester, account, doc: str, cid: str, request: dict) -> None:
+    """May this person fix a typo while reviewing `cid` (0.7.1, the review panel's Fix a typo)? The one who may answer
+    it: on a team server, in the web app, signed in, not the one who asked, while it waits. Otherwise a `ReviewError`
+    (403, or 409 for a request no longer waiting) and a `review_refused` row: the asker's edit goes through Rebuild
+    like any other and is never marked as the reviewer's."""
+    _require_team(cfg)
+    if requester.via != "app" or account is None:
+        raise _refused(session, account, requester, doc, cid, "fix",
+                       ReviewError(403, "only a person signed in to the web app can fix a post while reviewing it"))
+    if not request.get("review"):
+        raise ReviewError(400, f"{cid} on {doc} is not a review request")
+    if request.get("author") == requester.user_id:
+        raise _refused(session, account, requester, doc, cid, "fix",
+                       ReviewError(403, "you asked for this review: edit the post on the canvas and Rebuild; the "
+                                        "reviewer reads the new version"))
+    if request.get("status") != "open":
+        raise _refused(session, account, requester, doc, cid, "fix",
+                       ReviewError(409, f"{cid} on {doc} is no longer waiting for a review"))
 
 
 def _refused(session, account, requester, doc: str, cid: str, what: str, e: ReviewError) -> ReviewError:

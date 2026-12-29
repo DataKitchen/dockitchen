@@ -54,10 +54,12 @@
     });
   }
 
-  /* No results: say what to do next. An empty public index (as it starts) invites a first pack; an empty search
-     suggests other words. Both point at sharing a pack (the command and the guide, from the API). */
+  /* No results: say what to do next. An empty public index (as it starts) invites a first pack, but only when no
+     index lists anything and nothing was searched for; otherwise "Nothing found" suggests other words. Both point at
+     sharing a pack (the command and the guide, from the API). */
   function nothing(words, data) {
-    var e = data.public_empty
+    var none = (data.indexes || []).every(function (i) { return !i.entries; });
+    var e = data.public_empty && none && !String(words || '').trim()
       ? DK.emptyState('The public index has no packs yet', 'Share yours: ')
       : DK.emptyState('Nothing found', (words ? 'Try fewer or other words.' : 'The indexes list nothing yet.') + ' Or share a pack of your own: ');
     var share = data.share || {};

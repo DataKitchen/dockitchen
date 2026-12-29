@@ -41,6 +41,13 @@ The tests use a fake model backend: they make no model calls and need no key.
 - **Docs.** `tests/test_docs.py` checks every relative link and anchor in `docs/`, and that every page is in the docs
   site's menu (`mkdocs.yml`). To see the site:
   `uvx --with mkdocs-material==9.6.23 --from mkdocs==1.6.1 mkdocs serve`.
+- **Perf tests** (`tests/perf`) start real `dockitchen serve` processes with the fake model and time them: the
+  Documents listing on 50 and 200 documents, the app's first page load (in Chromium), ten MCP `edit` calls against
+  one `edit_many`, 5 and 10 people editing at once on a team server, and a batch of draft and review jobs. They are
+  left out of `uv run pytest` and run before a release: `uv run python scripts/perf.py` (about 15 minutes) prints a
+  table and fails on a number over its threshold in `tests/perf/thresholds.yaml`. `--compare old.json` flags what got
+  more than 25% slower than an earlier report. The thresholds were set on a developer's Mac with 2 to 3 times the
+  headroom; a slower machine sets `DOCKITCHEN_PERF_FACTOR` (CI's weekly `perf` workflow uses 3).
 - **MCP tools.** If you change a tool, rebuild its reference page: `uv run python scripts/build_mcp_docs.py`. CI fails
   when `docs/reference/mcp-tools.md` does not match the server's own tool list.
 
@@ -92,7 +99,16 @@ Maintainers release from `main`:
    Claude plan (about six model calls) and no API key; it never runs in CI. When the draft leaves a
    `[story needed: ...]` slot, it deletes the slot by hand and says so in its output. Without
    `DOCKITCHEN_E2E_REAL=1` it skips. The same test on the fake model runs in CI on every push.
-4. Run the plugin samples on all three models (the fake one, Claude Code and the Anthropic API):
+4. Run the perf tests, on a Mac or Linux machine with nothing else busy, and compare with the last release's report:
+
+   ```sh
+   uv run python scripts/perf.py --report perf-report-<version>.json --compare perf-report-<last version>.json
+   ```
+
+   Every number must be within its threshold, and a number the table marks `SLOWER` needs a reason before the
+   release goes out. Keep the report for the next release. The `perf` workflow runs the same tests on a GitHub runner
+   (Actions, **perf**, **Run workflow**); its report is the run's `perf-report` artifact.
+5. Run the plugin samples on all three models (the fake one, Claude Code and the Anthropic API):
 
    ```sh
    uv run --extra litellm --extra anthropic python scripts/samples.py --model all
@@ -102,7 +118,7 @@ Maintainers release from `main`:
    notification rules), each sent to a stand-in on this machine: no new accounts. Every line must say `PASS`; the
    anthropic lines say `SKIP` without a key. The fake-model run is CI's `samples` job. See
    [Run the plugin samples](https://datakitchen.github.io/dockitchen/how-to/run-the-plugin-samples/).
-5. Commit as `release: <version>`, then make a signed tag and push it:
+6. Commit as `release: <version>`, then make a signed tag and push it:
 
    ```sh
    git tag -s v<version> -m "DocKitchen <version>"
