@@ -95,7 +95,9 @@ You don't have to take our word for it. Three things you can check yourself:
    workflow that built each file. Each GitHub release also lists the SHA-256 of every file, the installers included,
    and every package DocKitchen runs with. The installer installs one exact version, never "the newest".
    [Verify a release](https://datakitchen.github.io/dockitchen/how-to/verify-a-release/) shows the commands.
-3. See what it does on your computer. It sends no telemetry and talks only to the places you set up;
+3. See what it does on your computer. The AI writes and reviews text with no tools, shell or file access, and it
+   cannot run code, pick what gets applied, or publish live unless you allow it. It sends no telemetry and talks
+   only to the places you set up;
    `dockitchen audit` lists them. Code that comes with a workspace, template or pack asks before it runs, and asks
    again when it changes. Shared packs hold text only: reviewers, voices and templates. Each of these promises in
    [SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md) has a test that fails if it stops

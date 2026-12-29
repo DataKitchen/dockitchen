@@ -15,7 +15,8 @@ Questions, setup help and "how do I" go to
 [GitHub Discussions](https://github.com/DataKitchen/dockitchen/discussions), in the **Q&A** category. Include the
 output of `dockitchen --version` and `dockitchen doctor`, and say which AI model you use.
 
-The maintainers answer as time allows. There is no promised response time.
+The maintainers answer questions as time allows, with no promised response time. Security reports are different:
+we reply to each within 14 days (see [SECURITY.md](SECURITY.md)).
 
 ## 3. Report a bug in Issues
 
