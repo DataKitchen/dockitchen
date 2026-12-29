@@ -395,15 +395,49 @@ def test_packs_allow_urls_is_checked_when_the_config_loads(tmp_path):
         load({"allow": []})
 
 
-def test_site_repo_owned_by_another_account_still_counts_as_a_clone(tmp_path, monkeypatch):
+def test_site_repo_owned_by_another_account_still_counts_as_a_clone_for_root(tmp_path, monkeypatch):
     """0.7.2: `sudo dockitchen serve service install` checks a site_repo that belongs to the service account. git's
-    safe.directory check ("dubious ownership") made it look like no clone at all; the read-only check trusts it."""
+    safe.directory check ("dubious ownership") made it look like no clone at all; run as root, the read-only check
+    trusts it."""
+    import os
     import subprocess
     repo = tmp_path / "site"
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")     # git's own knob: act as if another user owns it
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
     base = f"state_dir: {tmp_path}/s\nsingle_user: true\n"
     config.validate(config.load(ns(write(tmp_path, base + f"publish: {{push: main, site_repo: {repo}}}\n")), {}))
+
+
+def test_serve_refuses_a_site_repo_owned_by_another_account(tmp_path, monkeypatch):
+    """0.7.2 server/CLI review: serve (and `serve check`) as the service account is not trusted past git's ownership
+    check: a clone that belongs to another account would fail the first publish with "dubious ownership", so the
+    config is refused now, naming the owner and the chown that fixes it."""
+    import os
+    import subprocess
+    if not hasattr(os, "geteuid"):
+        pytest.skip("no POSIX owners here")
+    repo = tmp_path / "site"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    monkeypatch.setattr(config, "_owner_uid", lambda p: os.geteuid() + 12345)
+    base = f"state_dir: {tmp_path}/s\nsingle_user: true\n"
+    with pytest.raises(ValueError, match=rf"(?s)publish.site_repo {repo} belongs to uid {os.geteuid() + 12345}.*"
+                                         rf"chown -R \S+: {repo}"):
+        config.validate(config.load(ns(write(tmp_path, base + f"publish: {{push: main, site_repo: {repo}}}\n")), {}))
+
+
+def test_serve_does_not_trust_a_clone_git_calls_dubious(tmp_path, monkeypatch):
+    """Not root: no safe.directory trust is added, so git's own refusal shows (as the first publish would meet it)."""
+    import os
+    import subprocess
+    repo = tmp_path / "site"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    monkeypatch.setattr(os, "geteuid", lambda: 4242, raising=False)
+    monkeypatch.setattr(config, "_owner_uid", lambda p: 4242)
+    base = f"state_dir: {tmp_path}/s\nsingle_user: true\n"
+    with pytest.raises(ValueError, match="dubious ownership"):
+        config.validate(config.load(ns(write(tmp_path, base + f"publish: {{push: main, site_repo: {repo}}}\n")), {}))
 
 
 def test_site_repo_refusal_says_what_git_said(tmp_path):

@@ -8,17 +8,22 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   account as "not a git clone" (git's `safe.directory` check refused root's read-only check). When the check does
   fail, the message carries git's own reason. A system unit now lists `publish.site_repo` in `ReadWritePaths`, so a
   website publish can commit into the clone under `ProtectSystem=strict`, and the installer warns, with the `chown`
-  to run, when the clone belongs to another account than the one the server runs as.
+  to run, when the clone belongs to another account than the one the server runs as. `dockitchen serve` and
+  `serve check` refuse such a clone at start, naming its owner and the `chown -R <account>: <clone>` that fixes it,
+  instead of failing the first publish with "dubious ownership". `/` or a top-level system folder (`/etc`, `/usr`,
+  `/var`, `/opt` ...) is refused as `publish.site_repo` for a system unit.
 - Fixed: `dockitchen start` no longer mixes its files into a home folder that holds something else. On macOS
   `~/DocKitchen` is the same folder as a server's `~/dockitchen` (say `~/dockitchen/personal`); start now refuses such
   a folder, names it (and the other-cased folder it really is), and says how to pick another (`--home` or
-  `DOCKITCHEN_HOME`). An empty folder, a first run cut short and an existing start home work as before.
+  `DOCKITCHEN_HOME`). An empty folder, a first run cut short (even mid-write of `server.yaml`) and an existing start
+  home work as before; a `server.yaml` that is not start's says so.
 - Added: `scripts/bump_version.py OLD NEW [--dry-run]` bumps a release's own version strings (and turns
   `## Unreleased` into the dated release heading), never a dependency specifier or prose that names an older version.
   CONTRIBUTING.md's release steps use it.
 - Fixed: a job's cleanup after its worker was lost or paused (dropping the steps it left half done, which waits for a
   git push in progress) no longer runs while the server holds its job table lock, so submits, cancels and status polls
   no longer stall behind a push. A ci run's start waits for the git lock only a short while, and not under that lock.
+  A cancel that lands while that cleanup runs is taken (it was refused with "job has finished" and the job ran again).
 - Fixed: a ci run started right as the previous one finished no longer regenerates the commits that run already
   covered (extra model calls): the start now reads where the last run ended under the job table lock.
 - Fixed: a server stop no longer waits the full graceful wait for an MCP client's open stream: open MCP streams end

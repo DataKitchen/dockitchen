@@ -84,6 +84,11 @@ def unit_stop_timeout() -> float | None:
 EXIT_REFUSED = 2                    # run()'s exit for a refusal, which a restart cannot fix (no owner, port taken, ...)
 
 
+# `/` and the top-level system folders: never a publish.site_repo to open in a unit's ReadWritePaths (0.7.2 review)
+SYSTEM_DIRS = frozenset(("/", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/boot", "/dev", "/proc",
+                         "/sys", "/var", "/opt", "/run", "/srv", "/home", "/root", "/tmp"))
+
+
 class ServiceError(Exception):
     """A refusal, in one line."""
 
@@ -151,6 +156,9 @@ def render_systemd(cfg: config_mod.ServerConfig, venv: Path, config: Path, *, ac
         protect = "read-only" if _under_home(venv, config, cfg.state_dir, cfg.workspace, home) else "yes"
         writable = list(dict.fromkeys(str(p) for p in (cfg.state_dir, cfg.workspace, home)))
         site = cfg.publish.site_repo.expanduser() if cfg.publish.site_repo else None
+        if site is not None and os.path.normpath(site) in SYSTEM_DIRS:
+            raise ServiceError(f"publish.site_repo {site} is a system folder: it would be writable by the server "
+                               "(ReadWritePaths); clone the website repo into a folder of its own")
         if site is not None and str(site) not in writable:     # 0.7.2: a website publish commits into the clone
             writable.append(str(site) if site.exists() else f"-{site}")     # "-": a missing one does not fail the unit
         lines += ["NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectSystem=strict", f"ProtectHome={protect}",

@@ -488,19 +488,29 @@ def test_start_refuses_a_home_whose_server_yaml_is_not_a_laptop_one(tmp_path, ca
     (home / "server.yaml").write_text("instance: team\nport: 8080\n", encoding="utf-8")
     code, err = _start_in_process(home, capsys, monkeypatch)
     assert code == 2 and "not a dockitchen start folder" in err
+    assert "server.yaml there is not a dockitchen start config" in err and "already holds" not in err
 
 
-@pytest.mark.parametrize("layout", ["missing", "empty", "half", "done", "done-plus"])
+def test_start_says_an_unreadable_server_yaml_is_not_its_config(tmp_path):
+    home = tmp_path / "DocKitchen"
+    home.mkdir()
+    (home / "server.yaml").write_text("instance: [unclosed\n", encoding="utf-8")
+    assert "server.yaml there is not a dockitchen start config" in start_cmd.home_problem(home)
+
+
+@pytest.mark.parametrize("layout", ["missing", "empty", "half", "half-tmp", "done", "done-plus"])
 def test_start_homes_that_are_fine(tmp_path, layout):
     """The first run, a run cut short (state and workspace but no server.yaml yet), and a made home, even one the
     writer has put files of their own next to, are all start's."""
     home = tmp_path / "DocKitchen"
     if layout != "missing":
         home.mkdir()
-    if layout in ("half", "done", "done-plus"):
+    if layout in ("half", "half-tmp", "done", "done-plus"):
         (home / ".state").mkdir()
         (home / "workspace").mkdir()
         (home / ".DS_Store").write_bytes(b"")
+    if layout == "half-tmp":        # a first run killed while it wrote server.yaml
+        (home / ".server.yaml.4242.tmp").write_text("instance: personal\n", encoding="utf-8")
     if layout in ("done", "done-plus"):
         (home / "server.yaml").write_text(start_cmd.config_text(home, home / ".state", 8765), encoding="utf-8")
     if layout == "done-plus":

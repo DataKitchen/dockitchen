@@ -99,6 +99,7 @@ def default_home() -> Path:
 # What a start home holds (a run cut short leaves some of them), and what a desktop drops into any folder.
 _START_ENTRIES = {"workspace", ".state", "server.yaml"}
 _DESKTOP_JUNK = {".DS_Store", "Thumbs.db", "desktop.ini", ".localized"}
+_CONFIG_TMP = re.compile(r"\.server\.yaml\.\d+\.tmp")     # `_write_private`'s temporary file: a first run killed mid-write
 
 
 def _disk_name(path: Path) -> str:
@@ -117,15 +118,15 @@ def _is_laptop_config(config: Path) -> bool:
     try:
         import yaml
         data = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, UnicodeDecodeError, ValueError, yaml.YAMLError):     # a YAMLError is not a ValueError
         return False
     return isinstance(data, dict) and data.get("instance") == INSTANCE and data.get("laptop") is True
 
 
 def home_problem(home: Path) -> str | None:
     """Why `home` is not a folder for `dockitchen start` to make or use, or None. A start home is one that does not
-    exist yet, is empty, holds only what a first run cut short makes (workspace/, .state/), or has start's own
-    server.yaml. Anything else (a server install such as ~/dockitchen/personal, someone's files) is never mixed into
+    exist yet, is empty, holds only what a first run cut short makes (workspace/, .state/, a half-written
+    .server.yaml.<pid>.tmp), or has start's own server.yaml. Anything else (a server install such as ~/dockitchen/personal, someone's files) is never mixed into
     (0.7.2: on macOS ~/DocKitchen and a server's ~/dockitchen are one folder)."""
     if not home.exists():
         return None
@@ -138,12 +139,14 @@ def home_problem(home: Path) -> str | None:
         others = sorted(p.name for p in home.iterdir() if p.name not in _DESKTOP_JUNK)
     except OSError as e:
         return f"{home} cannot be read: {e.strerror or e}."
-    if not config.exists() and set(others) <= _START_ENTRIES:
+    if not config.exists() and all(n in _START_ENTRIES or _CONFIG_TMP.fullmatch(n) for n in others):
         return None
-    found = ", ".join(others[:5]) + (", ..." if len(others) > 5 else "")
     disk = _disk_name(home)
     same = (f" It is the same folder as {home.parent / disk} (this disk ignores letter case)." if disk != home.name
             else "")
+    if config.exists():         # not start's, or not readable as its config
+        return f"{home} is not a dockitchen start folder: the server.yaml there is not a dockitchen start config.{same}"
+    found = ", ".join(others[:5]) + (", ..." if len(others) > 5 else "")
     return f"{home} is not a dockitchen start folder: it already holds {found}.{same}"
 
 

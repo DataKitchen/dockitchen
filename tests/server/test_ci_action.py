@@ -406,3 +406,39 @@ def test_a_ci_start_right_after_a_run_settles_covers_from_where_it_ended(ci_ws, 
         release.set()
         settle.join(30)
     assert out["status"] == "nothing" and out["since"] == head, out
+
+
+# --- 0.7.2 server/CLI review ---
+
+def test_a_ci_start_never_estimates_under_the_row_lock(ci_ws, mk, gh, monkeypatch):
+    """Should-fix 4: when the F6 re-read finds `ci-since` moved, the new estimate (ci.plan and plan_replay: git and
+    file reads) runs with the row lock let go, and the run starts from where the settled run ended."""
+    ex = mk()
+    since = change_source(ci_ws)
+    moved = "b" * 40
+    ex.cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    (ex.cfg.state_dir / ci_action.SINCE_FILE).write_text(since + "\n")
+    seen = []
+
+    def estimate(s):
+        seen.append((s, ex._lock._is_owned()))
+        if len(seen) == 1:          # a run settles while the start estimates: it moves ci-since
+            ci_action.record(ex.cfg, moved)
+        return 1, 1
+    monkeypatch.setattr(ci_action, "_estimate", estimate)
+    out = ci_action.start(ex, ex.cfg, None)
+    assert seen == [(since, False), (moved, False)]
+    assert out["status"] == "queued" and out["since"] == moved, out
+
+
+def test_a_late_ci_hook_never_writes_its_covers_again(ci_ws, mk, monkeypatch):
+    """Should-fix 2: a done run's covers are recorded under the row lock as it settles; its hook, which may run late,
+    never writes them again over the newer covers a later run has recorded since (that would regenerate twice)."""
+    ex = mk()
+    head = sh(ci_ws.root, "rev-parse", "HEAD")
+    j = ex.submit(jobs.JobRequest(tool="ci", doc=None, calls=[["status"]], files={ci_action.COVERS: head},
+                                  requester=None, backend="fake", estimate_calls=1))["job"]
+    newer = "c" * 40
+    ci_action.record(ex.cfg, newer)
+    ci_action.settled(ex, j, "done")
+    assert ci_action.last_covered(ex.cfg) == newer

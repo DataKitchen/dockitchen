@@ -2,6 +2,7 @@
 systemd --system for a host), a port or an instance name claimed once, and the text of what it writes. No systemd runs."""
 from __future__ import annotations
 
+import dataclasses
 import os
 import plistlib
 from pathlib import Path
@@ -338,3 +339,21 @@ def test_site_repo_not_in_unit_when_unset(tmp_path, units, monkeypatch):
     assert install(_config(tmp_path, "team", 8766), _venv(tmp_path), "--system", "--user", "x") == 0
     assert _rw((units / "dockitchen-team.service").read_text()) == [f"{tmp_path}/team-state", f"{tmp_path}/team-ws",
                                                                     str(home)]
+
+
+@pytest.mark.parametrize("site", ["/", "/etc", "/usr", "/bin", "/sbin", "/lib", "/boot", "/dev", "/proc", "/sys",
+                                  "/var", "/opt", "/etc/", "/usr/../etc"])
+def test_a_system_folder_as_site_repo_never_goes_in_read_write_paths(tmp_path, site):
+    """0.7.2 server/CLI review: publish.site_repo goes in the unit's ReadWritePaths; `/` or a top-level system folder
+    there would open it to the server under ProtectSystem=strict. Refused, with nothing written."""
+    cfg = service._load(_config(tmp_path, "team", 8766))
+    cfg = dataclasses.replace(cfg, publish=dataclasses.replace(cfg.publish, site_repo=Path(site)))
+    with pytest.raises(service.ServiceError, match="publish.site_repo"):
+        service.render_systemd(cfg, Path("/opt/v"), Path("/etc/dk/c.yaml"), account="x", home=Path("/home/x"))
+
+
+def test_a_site_repo_under_opt_is_fine(tmp_path):
+    cfg = service._load(_config(tmp_path, "team", 8766))
+    cfg = dataclasses.replace(cfg, publish=dataclasses.replace(cfg.publish, site_repo=Path("/opt/site")))
+    text = service.render_systemd(cfg, Path("/opt/v"), Path("/etc/dk/c.yaml"), account="x", home=Path("/home/x"))
+    assert "-/opt/site" in _rw(text)
