@@ -61,3 +61,40 @@ def test_a_stream_that_ends_or_whose_reader_leaves_at_a_yield_is_closed_at_once(
         assert closed.is_set()
 
     asyncio.run(main())
+
+
+def test_an_mcp_stream_ends_cleanly_when_its_app_stops():
+    """0.7.2: an MCP client's open SSE stream (the GET channel of a streamable-HTTP session) ends as soon as the app's
+    stop begins (`mcp_http` stopping event, set by serve's signal handler), with a clean end of stream, without
+    depending on sse-starlette spotting uvicorn's exit: uvicorn's graceful shutdown waits for every open connection."""
+    import anyio
+    from dockitchen.server import mcp_http
+
+    stopping = threading.Event()
+
+    async def events():
+        while True:
+            await anyio.sleep(0.05)
+            yield {"data": "tick"}
+
+    async def endpoint(scope, receive, send):
+        await mcp_http._KeepAliveResponse(events())(scope, receive, send)
+
+    app = mcp_http._PerApp(endpoint, keepalive_s=30, stopping=stopping)
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    async def receive():
+        await anyio.sleep(3600)         # the client never leaves
+        return {"type": "http.disconnect"}
+
+    async def main():
+        threading.Timer(0.3, stopping.set).start()
+        with anyio.fail_after(5):
+            await app({"type": "http", "method": "GET", "path": "/mcp", "headers": []}, receive, send)
+
+    anyio.run(main)
+    assert sent[0]["type"] == "http.response.start"
+    assert sent[-1] == {"type": "http.response.body", "body": b"", "more_body": False}

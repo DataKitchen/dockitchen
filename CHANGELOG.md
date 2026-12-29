@@ -16,6 +16,13 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Added: `scripts/bump_version.py OLD NEW [--dry-run]` bumps a release's own version strings (and turns
   `## Unreleased` into the dated release heading), never a dependency specifier or prose that names an older version.
   CONTRIBUTING.md's release steps use it.
+- Fixed: a job's cleanup after its worker was lost or paused (dropping the steps it left half done, which waits for a
+  git push in progress) no longer runs while the server holds its job table lock, so submits, cancels and status polls
+  no longer stall behind a push. A ci run's start waits for the git lock only a short while, and not under that lock.
+- Fixed: a ci run started right as the previous one finished no longer regenerates the commits that run already
+  covered (extra model calls): the start now reads where the last run ended under the job table lock.
+- Fixed: a server stop no longer waits the full graceful wait for an MCP client's open stream: open MCP streams end
+  as soon as the stop begins, like the web app's live updates.
 
 ## 0.7.1 (2026-12-28)
 

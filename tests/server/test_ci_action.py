@@ -346,3 +346,63 @@ def test_two_concurrent_starts_make_at_most_one_ci_job(ci_ws, mk, gh):
         t.join(60)
     assert sorted(results) == ["busy", "queued"], results
     assert len([r for r in rows(ex).values() if r.tool == "ci"]) == 1
+
+
+# --- 0.7.2: the 0.7.1 server review's F1 (ci part) and F6 ---
+
+def test_a_ci_start_never_waits_for_the_git_lock_under_the_row_lock(ci_ws, mk, gh, monkeypatch):
+    """F1: the sweep's `git worktree prune` waits for the clone's git sync lock (a push may hold it) with the row lock
+    let go, and only for a while: submit, cancel and status polls are not held up, and the start still answers."""
+    import threading
+    from dockitchen import gitsync
+    from .test_executor import _git_lock_held_elsewhere, _row_lock_free
+    ex = mk()
+    ex.cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    (ex.cfg.state_dir / ci_action.SINCE_FILE).write_text(sh(ci_ws.root, "rev-parse", "HEAD") + "\n")
+    monkeypatch.setattr(ci_action, "GIT_WAIT_S", 1.0)
+    release, holder = _git_lock_held_elsewhere(ci_ws.root)
+    entered = threading.Event()
+    real = gitsync.hold
+
+    def hold(f, wait=None):
+        entered.set()
+        return real(f, wait)
+    monkeypatch.setattr(gitsync, "hold", hold)
+    out = {}
+    t = threading.Thread(target=lambda: out.update(ci_action.start(ex, ex.cfg, None)), daemon=True)
+    t.start()
+    try:
+        assert _row_lock_free(ex, entered)
+        t.join(10)
+        assert not t.is_alive(), "the start waited for the git lock without a limit"
+    finally:
+        release.set()
+        holder.join(10)
+        t.join(10)
+    assert out["status"] == "nothing"
+
+
+def test_a_ci_start_right_after_a_run_settles_covers_from_where_it_ended(ci_ws, mk, gh, monkeypatch):
+    """F6: a start that lands between a done run's settle and its hook (the worktree prune, the announcement) reads
+    `ci-since` as that run left it, so it never regenerates the commits the run already covered."""
+    import threading
+    from .test_executor import _half_done, _slow
+    ex = mk()
+    since = change_source(ci_ws)
+    head = sh(ci_ws.root, "rev-parse", "HEAD")
+    ex.cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    (ex.cfg.state_dir / ci_action.SINCE_FILE).write_text(since + "\n")
+    j = ex.submit(jobs.JobRequest(tool="ci", doc=None, calls=[["status"]], files={ci_action.COVERS: head},
+                                  requester=None, backend="fake", estimate_calls=1))["job"]
+    _half_done(ex, ci_ws, j, "done", code=0)
+    entered, release = _slow(ex, monkeypatch, "_ci_settled")
+    settle = threading.Thread(target=ex._settle, daemon=True)
+    settle.start()
+    try:
+        assert entered.wait(30)
+        monkeypatch.setattr(ci_action, "_estimate", lambda s: (1, 1))
+        out = ci_action.start(ex, ex.cfg, None)
+    finally:
+        release.set()
+        settle.join(30)
+    assert out["status"] == "nothing" and out["since"] == head, out
