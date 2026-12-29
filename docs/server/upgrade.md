@@ -103,6 +103,18 @@ then stops those still running cleanly, and the old unit's 90 seconds may not co
 SIGKILL the server and its jobs in the middle of that. Nothing changes on macOS: under launchd a running job goes on in
 its own process through a restart, as before.
 
+## Upgrading to 0.7.2
+
+A server that publishes to a website clone (`publish.site_repo`) now checks at start that the clone belongs to the
+account the server runs as, and refuses to start otherwise, naming the owner and the `chown -R <account>: <clone>`
+that fixes it. Before, it started and the first website publish failed. Run `dockitchen serve check --config ...` as
+the server's account before the restart (step 4) to see it first.
+
+Under systemd, reinstall the service unit as for 0.7.1 (the same `serve service install` command, then
+`sudo systemctl daemon-reload`): 0.7.2's unit lists the clone in `ReadWritePaths`, so a website publish can commit into
+it, and `service install` run as root no longer calls a clone owned by the service account "not a git clone". A
+server that ran 0.7.1 with a drop-in instead of the reinstalled unit can drop it after this reinstall.
+
 ## From 0.4.0
 
 0.4.0 has no `serve drain`, `serve backup` or `serve restore`. They come with 0.5.0. For the upgrade from 0.4.0 to
@@ -154,7 +166,7 @@ Note the archive's name it prints: it is your way back. See [Back up and restore
 Note the version you have now (`dockitchen --version`), then install the new one over it:
 
 ```sh
-sudo -u dockitchen -H uv tool install --force git+https://github.com/DataKitchen/dockitchen@v0.7.1
+sudo -u dockitchen -H uv tool install --force git+https://github.com/DataKitchen/dockitchen@v0.7.2
 sudo -u dockitchen -H /opt/dockitchen/home/.local/bin/dockitchen --version
 ```
 
@@ -164,7 +176,7 @@ had (`"dockitchen[anthropic] @ ..."`).
 
 Keep the plugins too. `uv tool install --force` installs only what it names, so a server with installed plugins
 needs a `--with` for each one, as when you added it:
-`uv tool install --force "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.7.1" --with <plugin>`.
+`uv tool install --force "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.7.2" --with <plugin>`.
 A virtualenv keeps its plugins when you upgrade DocKitchen in it. After the install, `dockitchen plugins --config
 /opt/dockitchen/team/config.yaml` should list each one as allowed. See
 [Install a plugin](../how-to/install-a-plugin.md#on-a-server).

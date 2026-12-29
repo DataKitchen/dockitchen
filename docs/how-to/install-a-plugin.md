@@ -17,7 +17,7 @@ DocKitchen finds a plugin only in its own Python environment. Use the command fo
 The examples install `dockitchen-ghost`. It is not on PyPI yet, so you install it from the DocKitchen repo:
 
 ```text
-git+https://github.com/DataKitchen/dockitchen@v0.7.1#subdirectory=plugins/dockitchen-ghost
+git+https://github.com/DataKitchen/dockitchen@v0.7.2#subdirectory=plugins/dockitchen-ghost
 ```
 
 Once it is on PyPI, its name will be `dockitchen-ghost`, and you can write that instead. For another plugin, use the
@@ -31,7 +31,7 @@ DocKitchen again with the plugin added by `--with`:
 
 ```sh
 uv tool install --python 3.12 "dockitchen[anthropic,litellm]" \
-  --with "git+https://github.com/DataKitchen/dockitchen@v0.7.1#subdirectory=plugins/dockitchen-ghost"
+  --with "git+https://github.com/DataKitchen/dockitchen@v0.7.2#subdirectory=plugins/dockitchen-ghost"
 ```
 
 The same line works in PowerShell on Windows, on one line without the `\`.
@@ -44,7 +44,7 @@ The same line works in PowerShell on Windows, on one line without the `\`.
 ### With pipx
 
 ```sh
-pipx inject dockitchen "git+https://github.com/DataKitchen/dockitchen@v0.7.1#subdirectory=plugins/dockitchen-ghost"
+pipx inject dockitchen "git+https://github.com/DataKitchen/dockitchen@v0.7.2#subdirectory=plugins/dockitchen-ghost"
 ```
 
 ### With pip, in a virtualenv
@@ -52,7 +52,7 @@ pipx inject dockitchen "git+https://github.com/DataKitchen/dockitchen@v0.7.1#sub
 Activate the virtualenv DocKitchen is in, then:
 
 ```sh
-pip install "git+https://github.com/DataKitchen/dockitchen@v0.7.1#subdirectory=plugins/dockitchen-ghost"
+pip install "git+https://github.com/DataKitchen/dockitchen@v0.7.2#subdirectory=plugins/dockitchen-ghost"
 ```
 
 ## Check that it is there
@@ -100,7 +100,7 @@ A team server runs an installed plugin only when its config allows it. Installin
    ```sh
    sudo -u dockitchen -H uv tool install --force \
      "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v<version>" \
-     --with "git+https://github.com/DataKitchen/dockitchen@v0.7.1#subdirectory=plugins/dockitchen-ghost"
+     --with "git+https://github.com/DataKitchen/dockitchen@v0.7.2#subdirectory=plugins/dockitchen-ghost"
    ```
 
    With a virtualenv per instance, use `uv pip install --python <venv> <plugin>`.

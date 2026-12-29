@@ -100,7 +100,7 @@ install it into DocKitchen's own environment with uv, the tool the install line 
 
 ```sh
 uv tool install --python 3.12 "dockitchen[anthropic,litellm]" \
-  --with "git+https://github.com/DataKitchen/dockitchen@v0.7.1#subdirectory=plugins/dockitchen-ghost"
+  --with "git+https://github.com/DataKitchen/dockitchen@v0.7.2#subdirectory=plugins/dockitchen-ghost"
 dockitchen plugins
 ```
 

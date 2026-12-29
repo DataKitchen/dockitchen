@@ -2,7 +2,7 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
-## Unreleased
+## 0.7.2 (2026-12-29)
 
 - Fixed: `sudo dockitchen serve service install` no longer refuses a `publish.site_repo` that belongs to the service
   account as "not a git clone" (git's `safe.directory` check refused root's read-only check). When the check does
