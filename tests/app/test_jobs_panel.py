@@ -553,10 +553,13 @@ def test_a_queued_job_shows_as_running_in_the_panel(page, jproc, jws):
                           requester=Requester("pat", "Pat", "pat@example.com", "app", "acct"), backend="fake",
                           estimate_calls=4, stop_on=1)
     job = jobs.enqueue(jws.root, req)
+    page.clock.install()        # the panel's one-second countdown runs when the test says (page.clock.run_for)
     reload(page, jproc)
     page.wait_for_function("() => document.querySelector('#jobcount').textContent === '· 1 running'")
     open_panel(page)
     r = row(page, job)
+    assert r.get_attribute("data-status") == "queued" and r.locator(".l1 .r").inner_text() == "Queued"
+    page.clock.run_for(2500)    # 0.7.2 (a CI flake): the countdown's ticks once said "Running" for a queued job
     assert r.get_attribute("data-status") == "queued" and r.locator(".l1 .r").inner_text() == "Queued"
     assert r.locator(".l3 span").inner_text() == "Waiting to start"
     open_app(page, jproc, "/docs/alpha")

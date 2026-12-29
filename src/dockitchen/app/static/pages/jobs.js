@@ -199,7 +199,7 @@
       if (!j.live || !box) return;
       var row = box.querySelector('.job[data-job="' + j.job + '"]');
       if (!row) return;
-      row.querySelector('.l1 .r').textContent = leftText(j);
+      row.querySelector('.l1 .r').textContent = rightText(j);      // a queued job stays "Queued" (0.7.2)
       var bar = row.querySelector('.pbar');
       if (bar) bar.setAttribute('aria-valuetext', pct(j) + '%, ' + nowText(j));
     });

@@ -30,6 +30,12 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Faster: the whole Documents listing (`GET /api/documents` without `?per=`) keeps each published row's Unpublish
   choices until the document or a destination changes, instead of reading every destination file again on each
   request (200 documents, warm: 0.14 s to 0.02 s).
+- Fixed: the Jobs panel kept a queued job's "Queued" for only a second: its countdown then said "Running" though the job
+  had not started.
+- Fixed: a live refresh of the document canvas (a job ending, a teammate's change) took keyboard focus off the box that
+  had it, so Enter pressed just after opened nothing. The redrawn box keeps the focus.
+- Fixed: on the "Your notes changed" bar, Redraft turned on, and "<name> is working on this document." disappeared, for a
+  moment after each live refresh, until the claims answer came back. The redrawn bar starts from the last answer.
 
 ## 0.7.1 (2026-12-28)
 
