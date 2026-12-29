@@ -381,7 +381,8 @@ def _post(url: str, body: dict) -> None:
         raise _Refused("the secret's value is not a valid address") from None
     if parts.scheme not in ("http", "https") or not parts.netloc:
         raise _Refused("the secret's value is not an http or https address")
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"},
+    data = json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"},  # noqa: S310 (checked)
                                  method="POST")
     with urllib.request.build_opener(_NoRedirect).open(req, timeout=TIMEOUT) as resp:
         status = resp.status

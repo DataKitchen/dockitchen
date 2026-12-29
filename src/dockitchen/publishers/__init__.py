@@ -31,7 +31,7 @@ NAMES = ("file", "command", "webhook", "website", "local-site", "wordpress")
 
 def _package_for(folder: Path) -> str:
     """The synthetic package for a publishers folder, created once per folder."""
-    name = "_dockitchen_publishers_" + hashlib.sha1(str(folder).encode()).hexdigest()[:12]
+    name = "_dockitchen_publishers_" + hashlib.sha1(str(folder).encode(), usedforsecurity=False).hexdigest()[:12]
     if name not in sys.modules:
         pkg = types.ModuleType(name)
         pkg.__path__ = [str(folder)]
@@ -78,7 +78,7 @@ def _from_plugin(plugin) -> Destination:
         manifest = Path(obj.get("_path", ""))
         path = manifest.parent / str(module)
         try:
-            obj = getattr(_load(path), "DESTINATION")
+            obj = _load(path).DESTINATION
         except AttributeError:
             raise ValueError(f"destination {plugin.name}: {path} defines no DESTINATION") from None
     if isinstance(obj, type):

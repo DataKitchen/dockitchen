@@ -15,7 +15,7 @@ import yaml
 INSTANCE_RE = r"^[a-z][a-z0-9-]{0,31}$"
 ENV_PREFIX = "DOCKITCHEN_SERVER_"
 GOOGLE_ID_ENV = "DOCKITCHEN_GOOGLE_CLIENT_ID"
-GOOGLE_SECRET_ENV = "DOCKITCHEN_GOOGLE_CLIENT_SECRET"
+GOOGLE_SECRET_ENV = "DOCKITCHEN_GOOGLE_CLIENT_SECRET"  # noqa: S105 (an env var name)
 CODE_APPROVAL = ("ask", "off")      # `code_approval:`; `off` runs workspace code nobody approved (DOCKITCHEN_TRUST=all)
 _DOMAIN_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 

@@ -1950,7 +1950,7 @@ def cmd_prune(args) -> int:
                            f"{', '.join(ids)}, not {', '.join(want)}; reload the canvas and try again")
     block = _web_publish_block(doc, g, args.step)
     if block:
-        raise BadInput(f"cannot delete from {args.step}: {block}")
+        raise BadInput(f"cannot delete from {args.step}: {block}")  # noqa: S608 (an error message, not SQL)
     files = [g.steps[i].path for i in ids]
     builds = [doc_paths(doc).build / i for i in ids if (doc_paths(doc).build / i).exists()]
     becomes = _becomes(doc, g, args.step, ids)

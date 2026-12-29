@@ -81,7 +81,7 @@ def straight():
 
 def branched():
     straight()
-    for i, (name, ids) in enumerate((("short", ("s004", "s005")), ("warm", ("s006", "s007")))):
+    for name, ids in (("short", ("s004", "s005")), ("warm", ("s006", "s007"))):
         step(ids[0], "s003", extra={"branch": "s003", "version": name})
         step(ids[1], ids[0])
     state(current="s005", heads={

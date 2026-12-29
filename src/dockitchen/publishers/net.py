@@ -43,7 +43,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit, urlunsplit
 
-ENV_SECRET_HOSTS = "DOCKITCHEN_PUBLISH_SECRET_HOSTS"
+ENV_SECRET_HOSTS = "DOCKITCHEN_PUBLISH_SECRET_HOSTS"  # noqa: S105 (an env var name)
 ENV_ALLOW_PRIVATE = "DOCKITCHEN_PUBLISH_ALLOW_PRIVATE"
 ENV_LAPTOP = "DOCKITCHEN_LAPTOP"
 TIMEOUT = 30

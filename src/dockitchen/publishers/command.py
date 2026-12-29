@@ -32,7 +32,8 @@ from .base import PublishResult, doc_name, markdown_of, slug_of
 TIMEOUT = 300
 REAP_TIMEOUT = 5      # seconds to read what is left after a kill; a child that escaped the group may hold the pipes
 ENV_KEEP = ("PATH", "HOME", "LANG", "TMPDIR", "SYSTEMROOT")
-SECRET_PREFIX = "PUBLISH_"      # the only variables a destination file may ask for: it is workspace content
+# the only variables a destination file may ask for: it is workspace content  (S105: an env var name prefix)
+SECRET_PREFIX = "PUBLISH_"  # noqa: S105
 
 
 def secret_names(settings: dict) -> list[str]:

@@ -86,7 +86,8 @@ EXIT_REFUSED = 2                    # run()'s exit for a refusal, which a restar
 
 # `/` and the top-level system folders: never a publish.site_repo to open in a unit's ReadWritePaths (0.7.2 review)
 SYSTEM_DIRS = frozenset(("/", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/boot", "/dev", "/proc",
-                         "/sys", "/var", "/opt", "/run", "/srv", "/home", "/root", "/tmp"))
+                         # S108: a list of folders to refuse, not a temp file
+                         "/sys", "/var", "/opt", "/run", "/srv", "/home", "/root", "/tmp"))  # noqa: S108
 
 
 class ServiceError(Exception):

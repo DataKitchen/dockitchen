@@ -317,7 +317,7 @@ class ServiceDestination:
     drafts = True                   # it holds drafts (live_gate.py): a post is a draft unless `draft: false`
     refuses_draft_over_live = False     # True: `change` always refuses a draft over a live post, so nobody is asked
     secret_required = False         # True: `secret` must be set
-    secret_help = "the name of the key that holds the service's token"
+    secret_help = "the name of the key that holds the service's token"  # noqa: S105 (help text)
     local_images: str | None = None   # "upload" (the default when upload_image is written), "keep" or "refuse"
     CONTRACT_SETTINGS = {"url": "https://example.com/"}
 

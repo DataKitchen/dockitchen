@@ -198,7 +198,8 @@ def check_key(provider: str, key: str, *, timeout: float = 10.0, opener=urllib.r
                          f"your {p.label} key.")
     unreachable = f"Could not reach {p.label}. Check your connection and try again."
     try:
-        req = urllib.request.Request(p.check_url, headers=_headers(p, key), method="GET")
+        # S310: check_url is a fixed https address
+        req = urllib.request.Request(p.check_url, headers=_headers(p, key), method="GET")  # noqa: S310
     except ValueError:
         raise KeyRefused(ODD_CHARACTER) from None
     out: list = []

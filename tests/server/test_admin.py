@@ -188,14 +188,14 @@ def test_last_admin_race_two_demotions(served_team, monkeypatch):
         results: list[object] = []
 
         def demote(actor_id, target_id):
-            barrier.wait()
+            barrier.wait()  # noqa: B023 (threads joined in this iteration)
             with db(srv) as d:
                 actor = d.get(Account, actor_id)
                 try:
                     admin_ops.set_role(d, actor, target_id, role="user")
-                    results.append("ok")
+                    results.append("ok")  # noqa: B023 (threads joined in this iteration)
                 except admin_ops.AdminError as e:
-                    results.append(str(e))
+                    results.append(str(e))  # noqa: B023 (threads joined in this iteration)
 
         threads = [threading.Thread(target=demote, args=(owner.id, boss.id)),
                    threading.Thread(target=demote, args=(boss.id, owner.id))]

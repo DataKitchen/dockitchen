@@ -33,9 +33,10 @@ def links(text: str) -> list[str]:
 def status(url: str, timeout: float) -> str | None:
     """None when the link is fine, else why it is not."""
     for method in ("HEAD", "GET"):
-        req = urllib.request.Request(url, method=method, headers={"User-Agent": "dockitchen-link-check"})
+        # S310: only http(s) links (URL_RE)
+        req = urllib.request.Request(url, method=method, headers={"User-Agent": "dockitchen-link-check"})  # noqa: S310
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 (only http(s) links (URL_RE))
                 code = r.status
         except urllib.error.HTTPError as e:
             code = e.code

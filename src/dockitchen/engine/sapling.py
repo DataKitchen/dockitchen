@@ -20,6 +20,7 @@ import re
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -110,8 +111,9 @@ def request_hash(text: str, params: dict) -> str:
 
 def _post(text: str, key: str, url: str, timeout: float = 60) -> dict:
     body = json.dumps({"key": key, "text": text, "sent_scores": True, "zero_retention": True}).encode()
-    req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    headers = {"Content-Type": "application/json"}
+    req = urllib.request.Request(url, data=body, method="POST", headers=headers)  # noqa: S310
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 (call() allows http(s) only)
         return json.load(r)
 
 
@@ -119,6 +121,8 @@ def call(text: str, key: str, url: Optional[str] = None, sleep: Callable[[float]
     """Sapling's answer, slimmed. One retry for a timeout or a 5xx. Raises RuntimeError with a short reason (never
     the key) when it cannot get one."""
     url = url or os.environ.get("SAPLING_URL") or ENDPOINT
+    if urlsplit(url).scheme not in ("http", "https"):         # never a file: or other scheme urlopen would follow
+        raise RuntimeError("the Sapling address is not an http or https address")
     last = ""
     for attempt in (1, 2):
         try:

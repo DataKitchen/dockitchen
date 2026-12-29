@@ -74,7 +74,7 @@ _NEXT = re.compile(r"/(?![/\\])[\x21-\x7e]*")
 GOOGLE_PATH = "/signin/google"
 JOIN_PATH = "/signin/join"
 TOTP_PATH = "/signin/totp"
-PASSWORD_PATH = "/signin/password"
+PASSWORD_PATH = "/signin/password"  # noqa: S105 (a file path)
 LAUNCH_PATH = "/signin/launch"
 LAUNCH_SPENT = ("This link was already used or has expired. Run <code>dockitchen start</code> again to get a new "
                 "one.")

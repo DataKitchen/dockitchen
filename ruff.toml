@@ -1,4 +1,34 @@
 line-length = 120
 
 [lint]
-select = ["E9", "F"]
+# E9 and F: syntax errors and pyflakes. S: flake8-bandit, the Bandit security checks. B: bugbear, likely bugs.
+select = ["E9", "F", "S", "B"]
+ignore = [
+    # Every subprocess call passes an argument list, never a shell string; S602/S604/S605 (shell=True, os.system)
+    # stay on to catch one that does. S603 fires on every subprocess call, whatever its input.
+    "S603",
+    # git, uv and the other tools DocKitchen runs are found on PATH on purpose, as on the user's own console.
+    "S607",
+    # Best-effort cleanup and optional reads (a lock file already gone, a stray file skipped in a listing) pass or
+    # continue on purpose; the errors that matter are raised or reported where they happen.
+    "S110",
+    "S112",
+    # A raise inside `except` already chains the original error (Python's implicit chaining); the message is the
+    # user-facing part. `from None` is used where the original error must be hidden.
+    "B904",
+    # zip() truncating to the shortest input is the intended behaviour where it is used; strict=True would raise
+    # where the code today stops at the shortest list.
+    "B905",
+]
+
+[lint.flake8-bugbear]
+# FastAPI's dependency markers belong in parameter defaults.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Header", "fastapi.Form", "fastapi.File",
+                          "fastapi.Body", "fastapi.Cookie", "fastapi.Path"]
+
+[lint.per-file-ignores]
+# Tests assert (S101), use made-up passwords and tokens (S105, S106, S107), temp paths (S108), local test servers
+# (S104 bind-all, S310 urlopen of http://127.0.0.1, S501 a self-signed test certificate), and hash and SQL strings
+# that are test data (S324, S608).
+"tests/**" = ["S101", "S104", "S105", "S106", "S107", "S108", "S310", "S324", "S501", "S608"]
+"plugins/*/tests/**" = ["S101", "S105", "S106", "S107", "S108", "S310"]

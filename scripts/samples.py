@@ -58,13 +58,14 @@ TOPIC = "Keeping a decision log"
 DUMMY_OPENAI_KEY = "samples-dummy-key-not-real"     # litellm's OpenAI client wants some key; the stand-in ignores it
 # The notification secrets' values: addresses on the local receiver whose paths hold made-up tokens, as a Slack
 # incoming webhook's does. A message must never show them.
-SLACK_TOKEN = "T0SAMPLES/B0SAMPLES/samplesSlackToken42"
-HOOK_TOKEN = "samplesHookToken42"
+SLACK_TOKEN = "T0SAMPLES/B0SAMPLES/samplesSlackToken42"  # noqa: S105 (made-up sample token)
+HOOK_TOKEN = "samplesHookToken42"  # noqa: S105 (made-up sample token)
 TIMEOUT = 900       # seconds for one command; a real model's draft takes well under a minute
 # The made-up keys the tape stand-ins expect: the WordPress tapes' application password (user `editor`), and a Ghost
 # Admin API key in Ghost's `<id>:<hex secret>` shape. Neither is real.
 WP_TAPES = REPO / "tests" / "tapes" / "wordpress"
-WP_PASSWORD = "abcd efgh ijkl mnop qrst uvwx"      # gitleaks:allow (the tapes' made-up test password)
+# S105: made-up tape password
+WP_PASSWORD = "abcd efgh ijkl mnop qrst uvwx"  # noqa: S105 gitleaks:allow (the tapes' made-up test password)
 GHOST_PACKAGE = REPO / "plugins" / "dockitchen-ghost"
 GHOST_TAPES = GHOST_PACKAGE / "src" / "dockitchen_ghost" / "tapes"
 GHOST_KEY = "5a3e1e5a3e1e5a3e1e5a3e1e:" + "0123456789abcdef" * 4      # gitleaks:allow (made up)

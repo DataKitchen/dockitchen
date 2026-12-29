@@ -31,7 +31,7 @@ from dockitchen import images_store
 DIR = ".dockitchen/uploads"
 TTL_S = 600                 # seconds an upload link lives, sent or not
 MAX_PENDING = 5             # live uploads one account may hold at once (each up to 10 MB)
-TOKEN_HEADER = "X-DocKitchen-Upload-Token"
+TOKEN_HEADER = "X-DocKitchen-Upload-Token"  # noqa: S105 (a header name)
 PATH = "/mcp/upload/"       # the route: under /mcp, so it is https only, takes no cookie and needs no CSRF header
 ID_RE = re.compile(r"u[A-Za-z0-9_-]{16}")
 _LOCK = threading.Lock()    # one server process: every change to the folder goes through here

@@ -1,4 +1,5 @@
 """Task 3: workspace settings (dockitchen.workspace.yaml) replace every path the code computed from its own location."""
+import dataclasses
 import json
 import os
 import subprocess
@@ -229,7 +230,7 @@ def test_settings_is_frozen(tmp_path):
     (tmp_path / FILE).write_text("")
     s = settings(tmp_path)
     assert isinstance(s, Settings)
-    with pytest.raises(Exception):
+    with pytest.raises(dataclasses.FrozenInstanceError):
         s.docs = tmp_path
 
 
