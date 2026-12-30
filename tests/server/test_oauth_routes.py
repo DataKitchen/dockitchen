@@ -413,6 +413,15 @@ def test_consent_page_escapes_the_client_name(app, eng, owner):
     assert "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;" in r.text
 
 
+def test_consent_page_never_fills_a_placeholder_inside_the_client_name(app, eng, owner):
+    """0.7.3: the page is filled in one pass, so a client named `{{account}}` shows that text, not the account."""
+    cid = new_client(app, client_name="{{account}} {{instance_heading}} {{params}}")
+    r = call(app, "GET", "/oauth/authorize", params=authorize_params(cid), headers=signed_in(app, eng, owner))
+    assert r.status_code == 200
+    assert "{{account}} {{instance_heading}} {{params}}" in r.text
+    assert r.text.count(owner.email) == 1
+
+
 @pytest.mark.parametrize("over", [{"client_id": "nobody"}, {"redirect_uri": "http://localhost:9/other"},
                                   {"redirect_uri": None}, {"code_challenge": None},
                                   {"code_challenge_method": "plain"}, {"response_type": "token"}])
@@ -424,6 +433,22 @@ def test_authorize_error_never_redirects(app, eng, owner, over):
     assert "location" not in r.headers
     assert r.headers["content-type"].startswith("text/html")
     assert r.headers["x-frame-options"] == "DENY"
+
+
+def test_a_state_longer_than_the_limit_is_refused(app, eng, owner):
+    """`state` is at most MAX_STATE bytes, so the answer's redirect stays within what consent.html follows."""
+    cid = new_client(app)
+    headers = signed_in(app, eng, owner)
+    longest = "\u20ac" * (redirects.MAX_STATE // 3)        # 3 bytes each in UTF-8
+    r = call(app, "GET", "/oauth/authorize", params=authorize_params(cid, state=longest), headers=headers)
+    assert r.status_code == 200, r.text
+    r = consent(app, headers, authorize_params(cid, state=longest))
+    assert r.status_code == 200 and redirects.is_loopback_answer(r.json()["redirect"]), r.text
+    too_long = longest + "x" * (redirects.MAX_STATE - len(longest.encode()) + 1)
+    r = call(app, "GET", "/oauth/authorize", params=authorize_params(cid, state=too_long), headers=headers)
+    assert r.status_code == 400 and "state is longer than 1024 bytes" in r.text and "location" not in r.headers
+    r = consent(app, headers, authorize_params(cid, state=too_long))
+    assert r.status_code == 400 and r.json()["error_description"] == "state is longer than 1024 bytes", r.text
 
 
 # ---- POST /oauth/authorize (the consent decision)

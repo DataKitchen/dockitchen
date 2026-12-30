@@ -38,9 +38,9 @@ STATUSES = ("open", "resolved")
 OUTCOMES = ("done", "declined")      # a resolved comment's outcome (0.6.1); none: resolved as asked
 MAX_BODY = 20000
 MAX_QUOTE = 500
-ID_RE = re.compile(r"^c[0-9]{8}-[0-9]{6}-[a-z0-9]{1,16}(-[0-9]+)?$")
-TARGET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
-DUE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+ID_RE = re.compile(r"^c[0-9]{8}-[0-9]{6}-[a-z0-9]{1,16}(-[0-9]+)?\Z")      # \Z, not `$`: no trailing newline
+TARGET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\Z")
+DUE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 MENTION_RE = re.compile(r"(?<![A-Za-z0-9_.@])@([A-Za-z0-9][A-Za-z0-9._-]*)")
 STAMP = "%Y%m%d-%H%M%S"
 

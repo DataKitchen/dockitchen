@@ -296,7 +296,7 @@ def _regenerate_and_open(items: list[CiItem], since: str, base: str, branch: str
 
 # -- the same, in a worktree (the server's `ci` action) ----------------------------------------------------------------
 
-NO_TOKEN = "no pull request opened: set DOCKITCHEN_CI_GH_TOKEN"
+NO_TOKEN = "no pull request opened: set DOCKITCHEN_CI_GH_TOKEN"  # noqa: S105 (a marker, not a token)
 
 
 @contextlib.contextmanager

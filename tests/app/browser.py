@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -223,6 +224,21 @@ def open_laptop(page, proc: AppProc, path: str = "/"):
     page.goto(proc.url + path)
     page.wait_for_selector("html[data-dk-ready]")
     return page
+
+
+def wait_for_async(page, fn: str, arg=None, timeout: float = 30.0) -> None:
+    """Wait until the async function `fn` (a page function that returns a Promise, such as one that fetches) resolves
+    to something truthy. Not `page.wait_for_function`: Playwright takes the Promise itself as the truthy answer and
+    returns at once, before the fetch has answered (0.7.3: the welcome test then raced the page's save). `page.evaluate`
+    awaits the Promise; it is asked again every 100 ms until `timeout` seconds."""
+    deadline = time.monotonic() + timeout
+    while True:
+        last = page.evaluate(fn, arg)
+        if last:
+            return
+        if time.monotonic() > deadline:
+            raise AssertionError(f"still not true after {timeout} s ({last!r}): {fn}")
+        time.sleep(0.1)
 
 
 def open_app(page, proc: AppProc, path: str = "/"):

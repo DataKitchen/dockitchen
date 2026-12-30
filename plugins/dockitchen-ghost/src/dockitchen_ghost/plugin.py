@@ -127,7 +127,7 @@ class GhostDestination(ServiceDestination):
     service = "Ghost"
     refuses_draft_over_live = True      # `change` refuses a draft over a live post: nobody is asked first
     secret_required = True
-    secret_help = "the name of the key that holds the Ghost Admin API key (<id>:<secret>), such as PUBLISH_GHOST_KEY"
+    secret_help = "the name of the key that holds the Ghost Admin API key (<id>:<secret>), such as PUBLISH_GHOST_KEY"  # noqa: S105
     # The contract check (dockitchen plugin check) validates these and runs a dry run with them; with CONTRACT_TAPE it
     # also runs one real publish against that tape, with no network, the key made by CONTRACT_KEY.
     CONTRACT_SETTINGS = {"url": "https://ghost.example.com", "secret": "PUBLISH_GHOST_KEY"}

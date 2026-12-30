@@ -203,7 +203,7 @@ def _layer_files(s, kind: str, pattern: str) -> list[tuple[str, Path]]:
 def _destination_files(s) -> dict[str, dict]:
     """name -> the destination file's data (first layer wins)."""
     out = {}
-    for rel, f in _layer_files(s, "destinations", "*.yaml"):
+    for _rel, f in _layer_files(s, "destinations", "*.yaml"):
         data = _yaml(f)
         if isinstance(data, dict):
             out[str(data.get("name") or f.stem)] = {**data, "_file": f}
@@ -587,7 +587,7 @@ def _git_hosts(root: Path, hosts: list[dict]) -> None:
                 url = base + url[len(prefix):]
                 break
         _add_host(hosts, host_of(url), "git", f"git remote {remote}")
-    for prefix, base in rewrites:
+    for _prefix, base in rewrites:
         _add_host(hosts, host_of(base), "git", "git url rewrite")
 
 

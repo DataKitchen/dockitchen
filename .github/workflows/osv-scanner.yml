@@ -1,0 +1,28 @@
+name: osv-scanner
+
+# OSV-Scanner: checks every package uv.lock pins against the OSV vulnerability database (osv.dev), on each pull
+# request and push to main. A known vulnerability fails the check: update the package in uv.lock (`uv lock
+# --upgrade-package <name>`). One with no fixed release yet that does not reach DocKitchen goes in osv-scanner.toml,
+# with a reason and an expiry date. Results also go to the Security tab, code scanning.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "29 5 * * 3"      # Wednesdays, 05:29 UTC: a new advisory against an old lock
+
+permissions: {}           # the job names its own
+
+jobs:
+  scan:
+    permissions:
+      security-events: write  # upload the results to code scanning
+      contents: read
+      actions: read
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@b063649de1d90608953d3544d68935524358a428 # v2.8.1
+    with:
+      scan-args: |-
+        --lockfile=./uv.lock
+        --config=./osv-scanner.toml
+      fail-on-vuln: true

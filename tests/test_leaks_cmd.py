@@ -212,3 +212,42 @@ def test_leaks_git_failures(tmp_path, capsys, monkeypatch):
     (tmp_path / ".git" / "HEAD").write_text("garbage\n")
     code, _, err = _run(capsys, monkeypatch, tmp_path, "--history")
     assert code == 2 and "Traceback" not in err
+
+
+# ---- 0.7.3: the email and internal-host patterns run in linear time (Snyk Code: ReDoS in leaks.py)
+
+def _old_style(text: str):
+    """What the plain regexes find: the linear searches must give exactly these matches."""
+    return [(what, (rx.search(text) or None) and rx.search(text).span()) for what, rx in
+            (("email", leaks._EMAIL), ("internal host", leaks._HOST))]
+
+
+@pytest.mark.parametrize("text", [
+    "mail pat@acme.io today", "x.y+z@sub.acme.co.uk", "git@github.com:a/b", "pat@example.com", "pat@db.example.org",
+    "a@b", "a@b.c", "_x@acme.io", "é@acme.io", "pat@acme.io-x", "a..b@acme.io", "@acme.io", "pat@@acme.io",
+    "db1.internal", "x.db1.corp:5432", "host.lan.", "_x.internal", "_x.internal.y.local", "a..b.local", "-a.home.arpa",
+    "host.internals", "host.local-x", "HOST.CORP", "a.b.c.d.intranet/x", "", "no hit here", "pat@acme.internal",
+])
+def test_linear_patterns_match_as_the_plain_regexes(text):
+    got = [(what, (rx.search(text) or None) and rx.search(text).span()) for what, rx in leaks.BUILTIN[:2]]
+    assert got == _old_style(text), text
+
+
+def test_random_text_matches_as_the_plain_regexes():
+    import random
+    rnd = random.Random(73)      # noqa: S311 - test data, not a secret
+    alphabet = list("aAgit@.-_%+ é/") + ["git@", "internal", "local", ".com", "example.com", "localhost", "home.arpa"]
+    for _ in range(20000):
+        text = "".join(rnd.choice(alphabet) for _ in range(rnd.randint(0, 30)))
+        got = [(what, (rx.search(text) or None) and rx.search(text).span()) for what, rx in leaks.BUILTIN[:2]]
+        assert got == _old_style(text), repr(text)
+
+
+@pytest.mark.parametrize("text", ["a." * 40000, "a-" * 40000, "x@" + "a." * 40000, "sk-" * 30000, "a@" * 40000,
+                                  "_x.internal" + ".a" * 30000, "a." * 20000 + "@", "git@" * 20000])
+def test_builtin_patterns_are_linear_on_long_lines(text):
+    """A minified 80 KB line took 10 to 20 s per pattern before (every start rescanned the run); now well under 1 s."""
+    import time
+    start = time.perf_counter()
+    leaks._builtin(text, [])
+    assert time.perf_counter() - start < 1.0

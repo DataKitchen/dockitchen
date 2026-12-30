@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     verb = "would change" if args.dry_run else "changed"
     for path, text in sorted(changes.items()):
         if not args.dry_run:
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text, encoding="utf-8", newline="")   # LF as read (universal newlines), CRLF on no OS
         print(f"{verb} {path.relative_to(root).as_posix()}")
     print(f"{'dry run: ' if args.dry_run else ''}{len(changes)} files, {args.old} -> {args.new}")
     if args.old.split(".")[:2] != args.new.split(".")[:2]:

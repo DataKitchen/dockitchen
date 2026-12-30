@@ -53,6 +53,8 @@ if d and sys.argv[1:3] == ["--json", "run"]:
 ME = Requester("aarthy", "Aarthy", "aarthy@example.com", "mcp")
 T0 = dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.timezone.utc)
 
+TEST_CAPS = Caps(server=2, subscription=2, api=4)     # a default argument of mk's make(); Caps is frozen
+
 
 def git(root: Path, *args: str, env: dict | None = None) -> str:
     return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True,
@@ -130,7 +132,7 @@ def mk(ws, engines, clock, tmp_path):
     """Executor factory; at the end every job still running is stopped and no helper is left."""
     made = []
 
-    def make(workspace=None, engine=None, caps=Caps(server=2, subscription=2, api=4), kind=None, models=None, **cfg):
+    def make(workspace=None, engine=None, caps=TEST_CAPS, kind=None, models=None, **cfg):
         w = workspace or ws
         config = ServerConfig(state_dir=tmp_path / "state", workspace=w.root, caps=caps,
                               models=models or ModelSetting(backend="fake"), **cfg)

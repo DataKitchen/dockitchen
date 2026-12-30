@@ -1,6 +1,6 @@
 [project]
 name = "dockitchen"
-version = "0.7.2"
+version = "0.7.3"
 description = "DocKitchen: Repeatable content, made by your team with AI."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -61,9 +61,11 @@ dockitchen = "dockitchen.cli:main"
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.179.0",
     "jsonschema>=4.26.0",
     "playwright>=1.66.0",
     "pytest",
+    "pytest-cov>=7.1.0",
     "pytest-reportlog>=1.0.0",
     "pytest-timeout>=2.4.0",
     "pytest-xdist",
@@ -81,3 +83,16 @@ packages = ["src/dockitchen"]
 [tool.pytest.ini_options]
 # 0.7.1: a SQLAlchemy warning is a bug (one hid an audit row "written" to a stand-in engine): it fails the test.
 filterwarnings = ["error::sqlalchemy.exc.SAWarning"]
+
+# Coverage (0.7.3): `uv run pytest -n auto --cov` (CONTRIBUTING.md, Run the tests). The `dockitchen` commands and
+# servers the tests start in their own processes are measured too.
+[tool.coverage.run]
+source = ["dockitchen"]
+branch = true
+parallel = true
+patch = ["subprocess", "_exit"]
+sigterm = true
+
+[tool.coverage.report]
+precision = 1
+skip_empty = true

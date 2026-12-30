@@ -33,6 +33,11 @@ uv run pytest -n auto
 
 The tests use a fake model backend: they make no model calls and need no key.
 
+`ruff check` includes the Bandit security rules (`S`) and bugbear (`B`). Fix what it finds; for a false positive,
+put `# noqa: S105 (an env var name)` (the rule and a short reason) on the line. Pull requests also run CodeQL and
+OSV-Scanner (over `uv.lock`). When OSV-Scanner fails, update the package (`uv lock --upgrade-package <name>`); if no
+fixed release exists and DocKitchen is not exposed, add it to `osv-scanner.toml` with a reason and an expiry.
+
 - **Browser tests** (`tests/app`) drive the web app in Chromium. Install it once:
   `uv run playwright install chromium`. Without it, those tests skip and say so.
 - **The example workspace.** A few tests and the `example-site` CI job replay
@@ -48,6 +53,17 @@ The tests use a fake model backend: they make no model calls and need no key.
   table and fails on a number over its threshold in `tests/perf/thresholds.yaml`. `--compare old.json` flags what got
   more than 25% slower than an earlier report. The thresholds were set on a developer's Mac with 2 to 3 times the
   headroom; a slower machine sets `DOCKITCHEN_PERF_FACTOR` (CI's weekly `perf` workflow uses 3).
+- **Coverage.** `uv run pytest -n auto --cov=dockitchen --cov-branch --cov-report=term` measures line and branch
+  coverage of `src/dockitchen`, the `dockitchen` commands and servers the tests start in their own processes included
+  (`[tool.coverage]` in `pyproject.toml`). It takes about twice as long as a plain run. CI's `coverage` workflow runs
+  it on every pull request, puts the totals in the job summary, keeps `coverage.xml` as an artifact, and fails when
+  the total drops a couple of points under the measured number.
+- **Fuzz tests** (`tests/fuzz`) are property-based tests ([Hypothesis](https://hypothesis.readthedocs.io/)) of the
+  code that untrusted input reaches: the workspace file, pack and plugin manifests, a server's `config.yaml`, document
+  and path names, MCP tool arguments and the Markdown-to-HTML converter. They run with the suite in under a minute;
+  `HYPOTHESIS_PROFILE=deep uv run pytest tests/fuzz -n auto` tries ten times as many inputs. A failure prints the
+  input that broke it: add it as an `@example`, fix the code, and add a plain regression test
+  (`tests/test_fuzz_found.py`).
 - **MCP tools.** If you change a tool, rebuild its reference page: `uv run python scripts/build_mcp_docs.py`. CI fails
   when `docs/reference/mcp-tools.md` does not match the server's own tool list.
 
@@ -137,9 +153,11 @@ Maintainers release from `main`:
    it there after the push.
 
 The tag starts `.github/workflows/release.yml`: it checks that the tag, `pyproject.toml` and both installers agree,
-builds the wheel and sdist, publishes them to PyPI through trusted publishing (no token anywhere; the publish action
-attaches a PyPI attestation to each file), and makes a GitHub release with the two installers, a CycloneDX SBOM of
-the locked runtime dependencies and `SHA256SUMS` attached. How a user checks each of these:
+builds the wheel and sdist, makes a CycloneDX SBOM of the locked runtime dependencies and `SHA256SUMS`, and signs
+every release file with Sigstore (`<file>.sigstore.json`). Only then does it publish the wheel and sdist to PyPI
+through trusted publishing (no token anywhere; the publish action attaches a PyPI attestation to each file), and make
+a GitHub release with the wheel, the sdist, the two installers, the SBOM, `SHA256SUMS` and every bundle attached. If
+signing fails, nothing is published. How a user checks each of these:
 [Verify a release](https://datakitchen.github.io/dockitchen/how-to/verify-a-release/). Running servers are upgraded with
 [Upgrade a server](https://datakitchen.github.io/dockitchen/server/upgrade/).
 

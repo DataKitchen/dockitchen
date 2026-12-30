@@ -14,7 +14,7 @@ from typing import IO, Mapping
 
 from dockitchen import portable
 
-TOKEN_KEY_ENV = "DOCKITCHEN_SERVER_TOKEN_KEY"
+TOKEN_KEY_ENV = "DOCKITCHEN_SERVER_TOKEN_KEY"  # noqa: S105 (an env var name)
 SESSION_KEY_ENV = "DOCKITCHEN_SERVER_SESSION_KEY"
 MIN_KEY_BYTES = 32
 

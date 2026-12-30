@@ -1,9 +1,11 @@
 name: release
 
-# Pushing a tag v<version> publishes that version: the wheel and sdist to PyPI (trusted publishing, no token
-# anywhere; the publish action signs each file and PyPI keeps the attestation), then a GitHub release on the same tag
-# with the wheel, the sdist, the two installers, a CycloneDX SBOM and SHA256SUMS attached. The tag exists before
-# anything is published, so the About page's /blob/v<version>/ links resolve as soon as the release is out.
+# Pushing a tag v<version> publishes that version. First every release file (the wheel, the sdist, the two installers,
+# a CycloneDX SBOM and SHA256SUMS) gets a Sigstore signature bundle (<file>.sigstore.json) made by this workflow's
+# identity; only then do the wheel and sdist go to PyPI (trusted publishing, no token anywhere; the publish action
+# signs each file and PyPI keeps the attestation), then a GitHub release on the same tag with every file and bundle.
+# The tag exists before anything is published, so the About page's /blob/v<version>/ links resolve as soon as the
+# release is out.
 # How a user checks all this: docs/how-to/verify-a-release.md.
 on:
   push:
@@ -20,10 +22,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           enable-cache: false        # a release builds from nothing cached
       - name: The tag equals v + project.version, and the installers pin the same version
@@ -50,44 +52,34 @@ jobs:
           mkdir sbom
           uvx --from cyclonedx-bom==9.0.2 cyclonedx-py environment --pyproject pyproject.toml --mc-type application \
             --output-reproducible --of JSON -o "sbom/dockitchen-$version.cdx.json" "$RUNNER_TEMP/sbom-venv"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom
           path: sbom/
           if-no-files-found: error
 
-  pypi:
+  # Every release file is signed before anything is published: a signing failure stops the release with nothing on
+  # PyPI and no GitHub release, rather than a PyPI version without its GitHub release.
+  sign:
     needs: build
     runs-on: ubuntu-latest
-    environment: pypi
     permissions:
-      id-token: write
+      id-token: write         # sign the release files with Sigstore (keyless: the workflow's own identity)
+      contents: read
     steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: dist
-          path: dist/
-      - uses: pypa/gh-action-pypi-publish@release/v1
-
-  github-release:
-    needs: pypi
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist/
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sbom
           path: sbom/
@@ -98,7 +90,58 @@ jobs:
           (cd sums && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS")
           mv "$RUNNER_TEMP/SHA256SUMS" sums/SHA256SUMS
           cat sums/SHA256SUMS
-      - name: Create the GitHub release with the installers, the SBOM and SHA256SUMS
+      # One <file>.sigstore.json per file in sums/ (SHA256SUMS included), checked once made. OpenSSF Scorecard's
+      # Signed-Releases check looks for these on the release.
+      - name: Sigstore bundles of every release file
+        uses: sigstore/gh-action-sigstore-python@790bc6befb9d733738f18d8f895854b453640ec9 # v3.5.0
+        with:
+          inputs: sums/*
+          verify: true
+          verify-cert-identity: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+          verify-oidc-issuer: https://token.actions.githubusercontent.com
+          upload-signing-artifacts: false
+          release-signing-artifacts: false      # attached by github-release, with the rest
+      # The release attaches these very files (the copies that were summed and signed), with SHA256SUMS and the bundles.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: sums/
+          if-no-files-found: error
+
+  pypi:
+    needs: [build, sign]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  github-release:
+    needs: [sign, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write         # create the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed
+          path: signed/
+      - name: Every attached file is the one SHA256SUMS lists, and has its Sigstore bundle
+        run: |
+          (cd signed && sha256sum --check --strict SHA256SUMS)
+          for f in signed/*; do
+            case "$f" in *.sigstore.json) continue ;; esac
+            [ -s "$f.sigstore.json" ] || { echo "::error::$f has no Sigstore bundle"; exit 1; }
+          done
+      - name: Create the GitHub release with the installers, the SBOM, SHA256SUMS and the Sigstore bundles
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -114,6 +157,6 @@ jobs:
             echo "::error::CHANGELOG.md has no '## $version' section"
             exit 1
           fi
-          gh release create "$GITHUB_REF_NAME" dist/* sbom/* install/install.sh install/install.ps1 sums/SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" signed/* \
             --verify-tag \
             --title "DocKitchen $version" --notes-file "$notes"

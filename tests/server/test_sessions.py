@@ -218,12 +218,17 @@ def test_no_session_page_redirects_api_401(srv):
 
 def test_next_stays_on_this_server(srv):
     with client(srv) as c:
-        for bad in ("//evil.example/x", "https://evil.example", "/\\evil.example", "javascript:alert(1)", ""):
+        for bad in ("//evil.example/x", "https://evil.example", "/\\evil.example", "javascript:alert(1)", "",
+                    "/\t/evil.example", "/\n/evil.example", "\\\\evil.example", " /x", "evil.example", "http:/x",
+                    "/x y", "/caf\u00e9"):
             r = sign_in(c, srv, next=bad)
             assert r.status_code == 200 and r.json()["next"] == "/", bad
         assert sign_in(c, srv, next="/documents/x?y=1").json()["next"] == "/documents/x?y=1"
         page = c.get("/signin", params={"next": '"><script>alert(1)</script>'}).text
         assert "<script>alert(1)" not in page
+        # 0.7.3: the page is filled in one pass, so a `next` naming a placeholder stays text, never the join form
+        page = c.get("/signin", params={"next": "/{{join}}{{google}}"}).text
+        assert 'data-next="/{{join}}{{google}}"' in page and page.count('id="dk-join"') <= 1
 
 
 def test_signin_page_uses_the_nonce_and_posts_json(srv):

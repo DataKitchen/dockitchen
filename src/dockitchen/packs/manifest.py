@@ -27,7 +27,8 @@ from . import names
 FILE = "dockitchen.pack.yaml"
 FORMAT = 1
 SCHEMA = Path(__file__).with_name("pack.schema.json")
-_REQUIRES = re.compile(r"\A\s*dockitchen\s*>=\s*(\d+)\.(\d+)(?:\.(\d+))?\s*\Z")
+# {1,9}: int() refuses a number of more than 4300 digits (ValueError)
+_REQUIRES = re.compile(r"\A\s*dockitchen\s*>=\s*(\d{1,9})\.(\d{1,9})(?:\.(\d{1,9}))?\s*\Z")
 
 
 def schema() -> dict:

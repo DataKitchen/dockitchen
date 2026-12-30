@@ -2,6 +2,71 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## 0.7.3 (2026-12-30)
+
+- Added: CodeQL scans the Python and the web app's JavaScript on each pull request, each push to `main` and once a
+  week (`.github/workflows/codeql.yml`); results go to the repository's code scanning.
+- Added: OSV-Scanner checks every package `uv.lock` pins against the OSV vulnerability database on each pull request
+  and push to `main` (`.github/workflows/osv-scanner.yml`), and fails on a known vulnerability. `osv-scanner.toml`
+  lists the ones skipped, each with a reason and an expiry: today only Pillow's GHSA-rr9w-vmjp-9cg9 (no fixed
+  release yet; it is in `PIL.ImageMath`, which DocKitchen never uses).
+- Added: ruff now runs the Bandit security rules (`S`) and bugbear (`B`). `ruff.toml` says why each rule it skips is
+  skipped; every other hit was fixed or carries a `# noqa` with its reason. The Sapling AI-score call refuses a
+  `SAPLING_URL` that is not http or https.
+- Added: each file on a GitHub release (wheel, sdist, installers, SBOM, `SHA256SUMS`) has a Sigstore signature
+  bundle, `<file>.sigstore.json`, made by the release workflow's own identity. docs/how-to/verify-a-release.md shows
+  how to check one with `sigstore verify identity`. The files are signed before anything goes to PyPI, so a signing
+  failure stops the release with nothing published.
+- Changed: every `actions/checkout` step in `.github/workflows` sets `persist-credentials: false`, so no later step
+  of a job can use the git token the checkout would otherwise leave behind.
+- Changed: every GitHub Action in `.github/workflows` is pinned to a full commit SHA, with its version in a comment;
+  Dependabot keeps the pins current.
+- Security: the leak scan's email and internal-host patterns now run in linear time. A long line with no match
+  (a minified file in a pack) took 10 to 20 seconds per pattern; the matches are the same.
+- Security: the sign-in page follows `next` only when it is a path on this server (one leading `/`, not `//` or
+  `/\`), checked in the page as well as by the server. Sign-out does the same, and the consent page follows only a
+  loopback callback.
+- Security: the sign-in and consent pages fill their placeholders in one pass, so a `next` or a client name that holds
+  `{{join}}` or `{{account}}` shows as text.
+- Security: a job's cleanup refuses a document or step name that could read as an option or a path before it runs
+  `dockitchen drop`, and a pack's pull request shows as a link only when it is an https address.
+- Added: `requirements.txt`, exported from `uv.lock` for dependency scanners such as Snyk that cannot read `uv.lock`.
+  Do not install from it. `scripts/export_requirements.py` rewrites it, and a test fails when it is out of date.
+- Docs: SECURITY.md's new "How we check it" lists every check on the code (CodeQL, OSV-Scanner, ruff's Bandit rules,
+  Snyk, gitleaks, Scorecard, fuzz tests, coverage, pinned actions, Sigstore) and where to see the results. The
+  README adds the OpenSSF Best Practices and CodeQL badges, and its "Is it safe to install?" names the checks.
+- Docs: on an Intel Mac, uv builds `cryptography` from source (no ready-built package), which takes a few minutes;
+  the install pages say to run the line again if the build crashes.
+- Added: test coverage. A new `coverage` CI workflow runs the suite with line and branch coverage of `src/dockitchen`
+  (the `dockitchen` processes the tests start included) on every pull request and push to main, puts the totals in
+  the job summary, keeps `coverage.xml`, and fails on a big drop. CONTRIBUTING.md gives the command.
+- Added: property-based fuzz tests (Hypothesis, `tests/fuzz`) for the code that untrusted input reaches: the
+  workspace file, pack and plugin manifests, a server's `config.yaml`, document and path names, MCP tool arguments
+  and the Markdown-to-HTML converter. They run with the suite in under a minute.
+- Fixed (found by the fuzz tests): a document name, comment id, comment target, due date, version name or
+  `plugin new` name with a trailing newline is refused (`$` in their patterns let one through).
+- Fixed (fuzz tests): a workspace file or server config with a mapping key that is a number next to text keys, a
+  `~name` path for an account that does not exist, a NUL in a path (the workspace file's paths and the server
+  config's `state_dir`, `workspace`, `tls_cert`, `tls_key` and `publish.site_repo`), `caps:` that is not a mapping or
+  `trusted_proxies: false` now says what is wrong instead of failing with a traceback. So does a server config that
+  is not valid YAML.
+- Changed: a server config's `admins:` or `trusted_proxies:` written as a mapping (`admins: {ann: 1}`) is refused
+  with "expected a list or a comma-separated text". Before, its keys were quietly taken as the list.
+- Fixed (fuzz tests): a pack's `requires:` or a plugin manifest's `api:` with a number of thousands of digits is
+  refused as malformed instead of failing with a traceback.
+- Fixed (fuzz tests): MCP tool arguments are checked against the schema's item counts and map values before anything
+  runs: `revert` takes at most 200 paragraphs, and an error says "at most 200 entries, got 201" or "at least 1 entry,
+  got 0".
+- Changed: `request_review` and `request_publish` settings take texts, numbers and true/false. A number or true/false
+  is stored as text (`3` as "3", false as "false"). 0.7.2 took them for `request_review` only; anything else is refused.
+- Fixed: `scripts/bump_version.py` writes LF line endings on Windows too; it wrote CRLF there.
+  runs: `revert` takes at most 200 paragraphs, and `request_publish` settings must be texts.
+- Fixed: on Windows, the New page's helper (questions, angles, template suggestions) could stop with "There is no
+  helper job" while its job was running: a status poll that came as the worker rewrote the job's record read it as
+  missing. It now tries again, as the rest of the job code does.
+- Fixed: the site preview could answer "no such page" for a page that was there, when a rebuild finished its swap
+  between the preview's two looks at the folder.
+
 ## 0.7.2 (2026-12-29)
 
 - Fixed: `sudo dockitchen serve service install` no longer refuses a `publish.site_repo` that belongs to the service

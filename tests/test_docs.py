@@ -503,7 +503,8 @@ def test_every_docs_page_is_in_the_site_nav():
             for v in node.values():
                 yield from pages(v)
 
-    cfg = yaml.load((ROOT / "mkdocs.yml").read_text(), Loader=yaml.BaseLoader)    # BaseLoader: skips the !!python tag
+    # BaseLoader: skips the !!python tag  (S506: BaseLoader builds no objects)
+    cfg = yaml.load((ROOT / "mkdocs.yml").read_text(), Loader=yaml.BaseLoader)  # noqa: S506
     listed = sorted(pages(cfg["nav"]))
     on_disk = sorted(p.relative_to(ROOT / "docs").as_posix() for p in (ROOT / "docs").rglob("*.md"))
     assert listed == on_disk

@@ -96,7 +96,9 @@ def think_result(req: Request) -> dict:
     job_id = req.params["job"]
     root = bridge.root()
     try:
-        rec = json.loads((root / jobs.DIR / job_id / "job.json").read_text(encoding="utf-8"))
+        # jobs._read, not a plain read: on Windows an open in the moment the worker rewrites job.json is refused,
+        # and the poll answered 404 "no helper job" for a job that was running (0.7.3)
+        rec = jobs._read(root / jobs.DIR / job_id / "job.json")
     except (OSError, ValueError):
         rec = None
     if not isinstance(rec, dict) or rec.get("tool") != "think" or not _mine(rec):
@@ -234,7 +236,7 @@ def _history(steps, published: dict) -> list[str]:
             out.append((p, 1))
     lines = [p if n == 1 else PLURALS.get(p, p + " ({n} times)").format(n=n) for p, n in out]
     from dockitchen.library import publish_label
-    for key, rec in sorted(published.items(), key=lambda kv: str((kv[1] or {}).get("at", ""))
+    for key, _rec in sorted(published.items(), key=lambda kv: str((kv[1] or {}).get("at", ""))
                            if isinstance(kv[1], dict) else ""):
         lines.append(f"Published to {publish_label(str(key).split('@', 1)[0])}")
     return lines

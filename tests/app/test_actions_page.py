@@ -13,7 +13,7 @@ import time
 import pytest
 import yaml
 
-from .browser import app_server
+from .browser import app_server, wait_for_async
 from .compare import box, mockup_page, set_viewport, shot_pair, styles
 from .test_doc_page import bar, canvas, open_doc
 from .workspace import DRAFT, _answers, _drafted, _js, build_app_ws
@@ -453,8 +453,8 @@ def test_branch_then_pick_version(page, bproc, bws):
     assert c["items"] == [f"Publish and the Documents list follow the {label} version.",
                           "The other version stays on the canvas. Nothing is deleted."]
     f.click("#c-cfgo")
-    page.wait_for_function("(d) => DK.api('/api/docs/' + d).then((s) => s.versions.some((v) => v.picked && v.name === %s))"
-                           % json.dumps(other["name"]), arg=doc)
+    wait_for_async(page, "(d) => DK.api('/api/docs/' + d).then((s) => s.versions.some((v) => v.picked && v.name === %s))"
+                   % json.dumps(other["name"]), arg=doc)
     canvas(page).wait_for_selector(f'.lanebtn[data-lane="{other["name"]}"]:has-text("Picked")')
     agree(page, doc)
 

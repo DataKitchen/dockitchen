@@ -46,8 +46,10 @@ TICK_LOCK_WAIT_S = 10.0    # how long a stop waits for an executor pass still ru
 SITE_TOOLS = ("publish", "unpublish")      # jobs that change a destination: no model, a publish worker's env (0.5.2)
 _TOLD_LOCK = threading.Lock()              # settling (a publish job) and the tick's _sync_alerts both write it
 WAITING_MARK = "waiting-notified"  # in the job folder: the job_waiting was sent (it survives a restart)
-PUBLISH_SECRET_PREFIX = "PUBLISH_"      # the only server variables a destination's `secret` can name
-CI_TOKEN_ENV = "DOCKITCHEN_CI_GH_TOKEN"  # the server's own variable; a ci job's worker gets it as GH_TOKEN, no other does
+# the only server variables a destination's `secret` can name  (S105: an env var name prefix)
+PUBLISH_SECRET_PREFIX = "PUBLISH_"  # noqa: S105
+# the server's own variable; a ci job's worker gets it as GH_TOKEN, no other does  (S105: an env var name)
+CI_TOKEN_ENV = "DOCKITCHEN_CI_GH_TOKEN"  # noqa: S105
 Kind = Literal["subscription", "api", "none"]
 
 

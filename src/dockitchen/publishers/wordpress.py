@@ -111,7 +111,7 @@ class WordPressDestination(ServiceDestination):
     service = "WordPress"
     refuses_draft_over_live = True      # `change` refuses a draft over a live post: nobody is asked first
     secret_required = True
-    secret_help = "the name of the key that holds the user's application password (on a server, a PUBLISH_* variable)"
+    secret_help = "the name of the key that holds the user's application password (on a server, a PUBLISH_* variable)"  # noqa: S105
     CONTRACT_SETTINGS = {"url": "https://blog.example.com/", "user": "dockitchen", "secret": "PUBLISH_WORDPRESS"}
     CONTRACT_TAPE = CONTRACT_TAPE
 

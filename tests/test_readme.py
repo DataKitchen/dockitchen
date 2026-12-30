@@ -18,7 +18,8 @@ SITE = "https://datakitchen.github.io/dockitchen/"
 EXTERNAL = ("https://pypi.org/project/dockitchen/", "https://img.shields.io/", f"{REPO}/actions/workflows/",
             f"{REPO}/releases/latest/download/", f"{REPO}/discussions", f"{REPO}/issues",
             "https://api.scorecard.dev/projects/github.com/DataKitchen/dockitchen/badge",
-            "https://scorecard.dev/viewer/?uri=github.com/DataKitchen/dockitchen")
+            "https://scorecard.dev/viewer/?uri=github.com/DataKitchen/dockitchen",
+            "https://www.bestpractices.dev/projects/19030")
 
 LINKS = re.findall(r"\]\((https?://[^)\s]+)\)", README) + re.findall(r"https?://[^\s)\"`|]+", README)
 

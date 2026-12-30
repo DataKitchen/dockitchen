@@ -125,6 +125,14 @@ def check_schema(value, sch: dict, path: str = "", root: Optional[dict] = None) 
                 errs += check_schema(v, props[k], f"{path}.{k}" if path else k, root)
             elif sch.get("additionalProperties") is False:
                 errs.append(f"{where}: unknown key {k!r}")
+            elif isinstance(sch.get("additionalProperties"), dict):
+                errs += check_schema(v, sch["additionalProperties"], f"{path}.{k}" if path else k, root)
+    if isinstance(value, list) and len(value) < sch.get("minItems", 0):
+        errs.append(f"{where}: at least {sch['minItems']} {'entry' if sch['minItems'] == 1 else 'entries'}, "
+                    f"got {len(value)}")
+    if isinstance(value, list) and "maxItems" in sch and len(value) > sch["maxItems"]:
+        errs.append(f"{where}: at most {sch['maxItems']} {'entry' if sch['maxItems'] == 1 else 'entries'}, "
+                    f"got {len(value)}")
     if isinstance(value, list) and "items" in sch:
         for i, v in enumerate(value):
             errs += check_schema(v, sch["items"], f"{where}[{i}]", root)

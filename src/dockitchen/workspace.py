@@ -218,9 +218,12 @@ def _path(root: Path, value, key: str, src: str = FILE) -> Path:
     """root / value, normalized. The root is already resolved; the value is joined lexically (`..` collapses) and its
     last parts are not resolved, so a venv's bin/python stays the venv's (resolving it gives the base interpreter) and
     a path is the same one the code computed from its own resolved location before the workspace file."""
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
         raise WorkspaceError(f"{src}: {key} must be a path, got {value!r}")
-    return Path(os.path.normpath(root / Path(value).expanduser()))
+    try:
+        return Path(os.path.normpath(root / Path(value).expanduser()))
+    except (RuntimeError, ValueError):        # `~name` for an account that does not exist
+        raise WorkspaceError(f"{src}: {key}: no home folder for {value.split('/')[0]!r}") from None
 
 
 def _paths(root: Path, value, key: str, src: str = FILE) -> tuple[Path, ...]:
@@ -297,7 +300,7 @@ def _team_documents(data: dict) -> tuple[str, ...] | str:
 def _publish(data: dict) -> dict:
     """`publish:` {agents_live: true|false}; absent means agents may publish live (live_gate.agents_live)."""
     value = _mapping(data, "publish")
-    unknown = sorted(set(value) - {"agents_live"})
+    unknown = sorted(set(value) - {"agents_live"}, key=str)     # key=str: YAML keys may be numbers
     if unknown:
         raise WorkspaceError(f"{FILE}: publish: unknown keys {unknown} (known: agents_live)")
     if "agents_live" in value and not isinstance(value["agents_live"], bool):

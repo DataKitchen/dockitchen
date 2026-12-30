@@ -157,7 +157,7 @@ def fetch_url(url: str, *, max_bytes: int = MAX_IMAGE_BYTES, timeout: float = 20
             raise ImageInputError(too_slow)
         return left
 
-    for hop in range(max_redirects + 1):
+    for _hop in range(max_redirects + 1):
         try:
             parts = urlsplit(url)
             scheme, hostname = parts.scheme.lower(), parts.hostname

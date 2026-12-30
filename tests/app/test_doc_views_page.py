@@ -409,6 +409,11 @@ HEADER = """() => { const r = (s) => { const e = document.querySelector(s); if (
 
 def _header(page) -> dict:
     page.wait_for_timeout(150)
+    # --hdr-h follows the header through a ResizeObserver, whose callback can come later than 150 ms on a slow
+    # runner (0.7.3: once on Windows, 125px for a 165px header): wait for it to catch up, then measure
+    page.wait_for_function("() => { const t = document.querySelector('.top');"
+                           " return !t || getComputedStyle(document.documentElement).getPropertyValue('--hdr-h').trim()"
+                           " === t.clientHeight + 'px'; }")
     return page.evaluate(HEADER)
 
 

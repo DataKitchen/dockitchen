@@ -160,7 +160,8 @@ def fetch_jwks(url: str, *, refresh: bool = False) -> dict:
         hit = _jwks_cache.get(url)
         if hit is not None and not refresh and now < hit[0]:
             return hit[1]
-    data = _read_json(urllib.request.Request(url, headers={"Accept": "application/json"}))
+    # S310: Google's fixed https JWKS address
+    data = _read_json(urllib.request.Request(url, headers={"Accept": "application/json"}))  # noqa: S310
     if not isinstance(data.get("keys"), list):
         raise GoogleRefused("token")
     with _jwks_lock:
@@ -187,7 +188,8 @@ def exchange_code(endpoints: Endpoints, code: str, verifier: str, redirect_uri: 
         "grant_type": "authorization_code", "code": code, "code_verifier": verifier, "redirect_uri": redirect_uri,
         "client_id": client[0], "client_secret": client[1],
     }).encode("ascii")
-    req = urllib.request.Request(endpoints.token, data=body, method="POST", headers={
+    # S310: the provider's fixed https token address
+    req = urllib.request.Request(endpoints.token, data=body, method="POST", headers={  # noqa: S310
         "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"})
     token = _read_json(req).get("id_token")
     if not isinstance(token, str) or not token:

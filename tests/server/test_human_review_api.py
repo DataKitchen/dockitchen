@@ -187,10 +187,13 @@ def test_ask_for_changes_then_cancel_and_mcp(two):
     braw = Raw(two.s["url"], two.s["pat"](account=two.bea_account))
     braw.initialize()
     try:
-        out = raw.tool("request_review", doc=DOC, reviewer=two.bea_id, to="page", note="Again, please.")
+        # settings sent as a number or true/false are taken as their text, as 0.7.2 took them
+        out = raw.tool("request_review", doc=DOC, reviewer=two.bea_id, to="page", note="Again, please.",
+                       settings={"title": 1984, "topic": True})
         out = out["structuredContent"]
         assert out.get("held") is True, out
         new = out["comment"]["id"]
+        assert two.review()["request"]["settings"] == {"title": "1984", "topic": "true"}
         waiting = braw.tool("reviews_waiting")["structuredContent"]
         assert [r["id"] for r in waiting["for_you"]] == [new]
         assert "only" in braw.tool("review_cancel", doc=DOC, id=new)["structuredContent"]["error"]
