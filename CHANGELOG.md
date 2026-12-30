@@ -2,6 +2,13 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## Unreleased
+
+- Fixed: publishing now refuses a draft that still holds a `[fact needed: ...]` note, the wording the starter pack's
+  voice and answer page ask for. Any bracketed note of one to four words and "needed:" counts as an open slot, such
+  as `[number needed: ...]` or `[customer quote needed: ...]`. Before, only `[story needed: ...]` and a few fixed
+  wordings did, so such a draft could go out with the note in its text.
+
 ## 0.7.3 (2026-12-30)
 
 - Added: CodeQL scans the Python and the web app's JavaScript on each pull request, each push to `main` and once a

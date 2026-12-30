@@ -46,6 +46,23 @@ def test_other_editorial_markers():
         assert open_slots(d), marker
 
 
+def test_any_needed_note_is_a_slot():
+    """`[fact needed: ...]`, the wording the starter pack's voice and template ask for, went out unnoticed."""
+    from dockitchen.engine.slots import without_slots
+    for marker in ("[fact needed: how long setup takes]", "[Fact needed]", "[number needed: hours saved]",
+                   "[customer quote needed: why they switched]", "[image needed: a chart]", "[needed: the date]"):
+        d = Document.parse(f"<!-- p:p1 -->\nSetup is quick. It takes {marker} on a laptop.\n")
+        assert [s["text"] for s in open_slots(d)] == [marker]
+        assert slots_problem(d)
+        assert without_slots(d.elements[0].text)[0] == "Setup is quick."
+
+
+def test_needed_in_prose_is_not_a_slot():
+    for text in ("Open to all [no experience needed] this week.", "See [what is needed: a list](https://example.com).",
+                 "Quote `[fact needed: ...]` in code.", "It said [sic] that help was needed: now."):
+        assert open_slots(Document.parse(f"<!-- p:p1 -->\n{text}\n")) == [], text
+
+
 def test_heading_warnings_flat_and_bold():
     from dockitchen.engine.slots import heading_warnings
     body = "\n\n".join(f"<!-- h:s{i} -->\n## **Section {i}**\n\n<!-- p:p{i} -->\nText." for i in range(7))
