@@ -221,10 +221,12 @@ says where you can see the results.
   DocKitchen never uses.
 - Ruff runs the Bandit security rules (`S`) and bugbear (`B`) on every pull request, in the `test` job of
   `.github/workflows/ci.yml`. `ruff.toml` says why each rule it skips is skipped.
-- Snyk Open Source (the dependencies, read from `requirements.txt`) and Snyk Code (the source) check every pull
-  request. We go through each finding: a false positive is marked with the reason, and a real one is fixed. In 0.7.3
-  that fixed open redirects on the sign-in, sign-out and consent pages, placeholder injection on the sign-in and
-  consent pages, and leak-scan patterns that ran slowly on long lines (see the [changelog](CHANGELOG.md)).
+- Snyk Code checks the source on every pull request. We go through each finding: a false positive is marked with
+  the reason, and a real one is fixed. In 0.7.3 that fixed open redirects on the sign-in, sign-out and consent pages,
+  placeholder injection on the sign-in and consent pages, and leak-scan patterns that ran slowly on long lines (see
+  the [changelog](CHANGELOG.md)). On 0.7.3 (2026-12-30) Snyk Code reports no high or medium findings; 8 findings are
+  marked as false positives, each with its reason. The dependencies are checked by OSV-Scanner (above); Snyk does
+  not read them yet.
 - gitleaks scans the commits each pull request and push adds for leaked secrets, in `.github/workflows/ci.yml`.
 - [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/DataKitchen/dockitchen) scores the repository's
   practices every week and on each push to `main`; the README badge links to the latest result.
