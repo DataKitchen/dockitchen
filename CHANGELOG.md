@@ -14,6 +14,10 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   date; the Read tab and the canvas no longer show the markers in their code blocks.
 - Fixed: the canvas could offer text editing on a paragraph with a code block right below its text, and saving that
   edit could damage the code. Such a paragraph now takes comments only.
+- Fixed: publishing now refuses a draft that still holds a `[fact needed: ...]` note, the wording the starter pack's
+  voice and answer page ask for. Any bracketed note of one to four words and "needed:" counts as an open slot, such
+  as `[number needed: ...]` or `[customer quote needed: ...]`. Before, only `[story needed: ...]` and a few fixed
+  wordings did, so such a draft could go out with the note in its text.
 
 ## 0.7.3 (2026-12-30)
 

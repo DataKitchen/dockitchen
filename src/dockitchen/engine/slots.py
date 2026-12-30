@@ -14,9 +14,13 @@ from dockitchen.engine.document import Document
 
 # Bracketed notes the writer personas are told to leave (engine/templates/*.md, the writing-editor skill), plus the
 # usual editorial markers. Case-insensitive; the bracket must open the note, so prose like "[sic]" or a markdown
-# link's "[need help?](url)" text does not match (a link is skipped below).
-SLOT_RE = re.compile(r"\[(?:story needed|stories needed|need(?:ed)?\b[^\]]*|tk\b|todo\b|tbd\b|placeholder\b|"
-                     r"image file needed|citation needed|source needed|fill in\b)[^\]]*\]", re.I)
+# link's "[need help?](url)" text does not match (a link is skipped below). A pack or a workspace words its own slots
+# (`[fact needed: ...]`, `[customer quote needed: ...]`), so one to four words then "needed:" is a slot whatever the
+# words are. Without the colon only the known ones match: "[no experience needed]" is prose.
+SLOT_RE = re.compile(r"\[(?:need(?:ed)?\b|tk\b|todo\b|tbd\b|placeholder\b|fill in\b|"
+                     r"(?:story|stories|facts?|numbers?|details?|examples?|quotes?|names?|dates?|image|image file|"
+                     r"citation|source) needed\b|"
+                     r"(?:[\w'’-]+[ \t]+){1,4}needed[ \t]*:)[^\]]*\]", re.I)
 
 
 _CODE_RE = re.compile(r"```.*?```|~~~.*?~~~|`[^`\n]*`", re.S)
