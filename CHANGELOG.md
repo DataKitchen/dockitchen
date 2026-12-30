@@ -4,6 +4,8 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## Unreleased
 
+- Fixed: while a job wrote new versions of a document, the canvas's open panel could close and stay closed after the
+  job finished. The open box now stays until the new version's box is drawn, and the canvas then opens it.
 - Fixed: publishing now refuses a draft that still holds a `[fact needed: ...]` note, the wording the starter pack's
   voice and answer page ask for. Any bracketed note of one to four words and "needed:" counts as an open slot, such
   as `[number needed: ...]` or `[customer quote needed: ...]`. Before, only `[story needed: ...]` and a few fixed
