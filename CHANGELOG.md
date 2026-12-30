@@ -6,6 +6,8 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 - Fixed: while a job wrote new versions of a document, the canvas's open panel could close and stay closed after the
   job finished. The open box now stays until the new version's box is drawn, and the canvas then opens it.
+- Fixed: the Read tab and `current.html` showed a code block as plain text with its ``` marks. It is now a code block,
+  also when it has blank lines, holds another code block, or sits in a list.
 
 ## 0.7.3 (2026-12-30)
 
