@@ -2,6 +2,11 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## Unreleased
+
+- Fixed: while a job wrote new versions of a document, the canvas's open panel could close and stay closed after the
+  job finished. The open box now stays until the new version's box is drawn, and the canvas then opens it.
+
 ## 0.7.3 (2026-12-30)
 
 - Added: CodeQL scans the Python and the web app's JavaScript on each pull request, each push to `main` and once a
