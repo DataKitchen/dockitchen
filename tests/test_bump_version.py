@@ -58,7 +58,7 @@ def test_bump_changes_the_release_strings_only(tmp_path):
         assert rel in r.stdout
     must = {"pyproject.toml", "uv.lock", "src/dockitchen/__init__.py", ".claude-plugin/plugin.json",
             ".claude-plugin/marketplace.json", "install/install.sh", "install/install.ps1", "skills/dockitchen/SKILL.md",
-            "src/dockitchen/data/agents/SKILL.md", "docs/server/upgrade.md", "docs/server/install.md", "README.md",
+            "src/dockitchen/data/agents/SKILL.md", "docs/server/upgrade.md", "docs/server/install.md",
             "CHANGELOG.md", "tests/test_package.py", "tests/test_entry_points.py"}
     assert must <= set(changed), must - set(changed)
     py = after["pyproject.toml"]

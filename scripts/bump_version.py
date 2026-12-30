@@ -7,7 +7,7 @@ It changes only the strings that carry the release version, each matched in its 
 - the installers' pins (`DOCKITCHEN_VERSION="OLD"` in install/install.sh, `$DockitchenVersion = "OLD"` in
   install/install.ps1);
 - "This skill is version OLD." in both SKILL.md copies;
-- every `dockitchen@vOLD` install pin (the GitHub installs, the CI action, dockitchen-ghost) and the
+- every `dockitchen@vOLD` install pin (the GitHub installs, the CI action) and the
   `{"version":"OLD"` sample answer in README.md, docs/ and plugins/*/README.md;
 - the version the release tests expect (tests/test_package.py, tests/test_entry_points.py);
 - `## Unreleased` in CHANGELOG.md becomes `## NEW (YYYY-MM-DD)`.

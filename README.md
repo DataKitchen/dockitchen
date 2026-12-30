@@ -67,11 +67,11 @@ it. Already use Python? `uv tool install --python 3.12 dockitchen` works too, or
 More in [Install DocKitchen on your laptop](https://datakitchen.github.io/dockitchen/how-to/install-on-your-laptop/).
 
 **Plugins.** WordPress publishing is built in. Other destinations, steps and backends come as plugins you install
-into DocKitchen's own environment. For Ghost (not on PyPI yet):
+into DocKitchen's own environment. For Ghost:
 
 ```sh
 uv tool install --python 3.12 "dockitchen[anthropic,litellm]" \
-  --with "git+https://github.com/DataKitchen/dockitchen@v0.7.2#subdirectory=plugins/dockitchen-ghost"
+  --with dockitchen-ghost
 dockitchen plugins
 ```
 
