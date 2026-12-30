@@ -231,14 +231,16 @@ def _allowed_alias(rel: str, line: str) -> bool:
     return any(rel == f and line.strip().startswith(text) for f, text in LEGACY_ALIAS)
 
 
-# The one page about who built the product and why (docs/explanation/why-we-built-it.md) names the company and its
-# public website, and nothing else on the org list: no person, no internal tool, no customer.
+# The page about who built the product and why (docs/explanation/why-we-built-it.md), and the install page's "who
+# supports it" line, name the company, its public website and its public open source products (DataOps TestGen,
+# DataOps Observability), and nothing else on the org list: no person, no internal tool, no customer.
 ORIGIN_PAGE = "docs/explanation/why-we-built-it.md"
-COMPANY = re.compile(r"datakitchen\.io(/[\w/-]*)?|datakitchen", re.I)
+COMPANY_PAGES = {ORIGIN_PAGE, "docs/how-to/install-on-your-laptop.md"}
+COMPANY = re.compile(r"DataOps (TestGen|Observability)|datakitchen\.io(/[\w/-]*)?|datakitchen", re.I)
 
 
 def _company_only(rel: str, line: str) -> bool:
-    return rel == ORIGIN_PAGE and not ORG_WORDS.search(COMPANY.sub("", OWN_HOME.sub("", line)))
+    return rel in COMPANY_PAGES and not ORG_WORDS.search(COMPANY.sub("", OWN_HOME.sub("", line)))
 
 
 def shipped_hits(root: Path, folders=SHIPPED) -> list[str]:
@@ -455,4 +457,10 @@ def test_the_origin_page_may_name_the_company_and_nothing_else(tmp_path):
     page.write_text("The company publishes a lot.\nDataKitchen writes on datakitchen.io/answers/x/.\n")
     assert shipped_hits(tmp_path, ["docs"]) == []
     page.write_text("DataKitchen runs " + "Test" + "Gen here.\n")
+    assert len(shipped_hits(tmp_path, ["docs"])) == 1
+    page.write_text("The company behind the open source DataOps " + "Test" + "Gen and DataOps Observability.\n")
+    assert shipped_hits(tmp_path, ["docs"]) == []
+    other = tmp_path / "docs/how-to/other.md"
+    other.parent.mkdir(parents=True)
+    other.write_text("The company behind the open source DataOps " + "Test" + "Gen.\n")
     assert len(shipped_hits(tmp_path, ["docs"])) == 1
