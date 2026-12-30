@@ -12,7 +12,7 @@
 
 Hand five people the same AI and you get five voices. DocKitchen gives your team one.
 
-![The DocKitchen web app: on the left, the canvas draws the flow from the draft through three AI reviewers and the meta-reviewer's picks to the next draft; on the right, the draft reads as the finished post](https://raw.githubusercontent.com/DataKitchen/dockitchen/main/docs/images/hero-canvas.png)
+![An 86 second walkthrough of DocKitchen: rough notes become a draft, three AI reviewers make 21 points, a person switches points on or off and rebuilds, the changes are marked, the page is published, and Claude Code starts the next page over MCP](https://raw.githubusercontent.com/DataKitchen/dockitchen/main/docs/images/demo.webp)
 
 Your hundredth page should sound like your first, even when a different person and a different chat wrote each one.
 That's what DocKitchen is for. The AI does the reading. A person makes the call.
