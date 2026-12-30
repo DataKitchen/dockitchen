@@ -79,10 +79,17 @@ _FENCE = re.compile(r"^(\s*)(`{3,}(?=[^`]*$)|~{3,})")     # opens a code block; 
 
 def _fence_end(lines: list[str], i: int) -> int | None:
     """The line that closes the code block opened at lines[i]: the same mark, at least as long, alone on its line (so
-    a four-backtick block can hold a three-backtick one). None when nothing closes it."""
+    a four-backtick block can hold a three-backtick one). A block with a language inside one of the same mark is
+    counted, so the outer block ends at its own last line. None when nothing closes it."""
     mark = _FENCE.match(lines[i]).group(2)
-    close = re.compile(rf"^\s*{re.escape(mark[0])}{{{len(mark)},}}\s*$")
-    return next((j for j in range(i + 1, len(lines)) if close.match(lines[j])), None)
+    same = re.compile(rf"^\s*{re.escape(mark[0])}{{{len(mark)},}}([^`]*)$")
+    depth = 1
+    for j in range(i + 1, len(lines)):
+        if m := same.match(lines[j]):
+            depth += 1 if m.group(1).strip(f"{mark[0]} \t") else -1
+            if not depth:
+                return j
+    return None
 
 
 def _is_open(text: str) -> bool:

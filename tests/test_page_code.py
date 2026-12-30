@@ -63,3 +63,15 @@ def test_a_block_nothing_closes_does_not_take_in_the_rest():
 def test_inline_code_is_still_inline():
     body = page("# T\n\nUse `go` here.\n\n```go``` too.")
     assert "Use <code>go</code> here." in body and "<pre>" not in body
+
+
+def test_a_block_can_hold_others_with_the_same_mark():
+    """A runbook shown in a ```markdown block, its own steps in ```sh blocks: the prose after it stays prose."""
+    code = "## One\n\n```sh\na\n```\n\n## Two\n\n```sh manual\nb\n```"
+    body = page(f"# T\n\n```markdown\n{code}\n```\n\nAfter.\n\n```sh\nc\n```\n\nLast.")
+    assert f"<pre><code>{code}</code></pre>\n<p>After.</p>\n<pre><code>c</code></pre>\n<p>Last.</p>" in body
+
+
+def test_an_unclosed_block_does_not_end_at_a_later_one():
+    body = page("# T\n\n```sql\nlost\n\n## Next\n\n```py\ny\n```\n\nAfter.")
+    assert "<h2>Next</h2>" in body and "<pre><code>y</code></pre>" in body and "<p>After.</p>" in body
