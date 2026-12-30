@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from urllib.parse import quote
 
-from dockitchen.engine.document import Document, Element
+from dockitchen.engine.document import Document, Element, code_ends, fence
 
 CSS = """
 :root{--bg:#f7f9f7;--fg:#14202e;--mute:#5b6470;--line:#e5e7eb;--g:#138549;--card:#fff}
@@ -74,76 +74,49 @@ def _table(lines: list[str]) -> str:
     return f'<div class="tw"><table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>'
 
 
-_FENCE = re.compile(r"^(\s*)(`{3,}(?=[^`]*$)|~{3,})")     # opens a code block; a language may follow
-
-
-def _fence_end(lines: list[str], i: int) -> int | None:
-    """The line that closes the code block opened at lines[i]: the same mark, at least as long, alone on its line (so
-    a four-backtick block can hold a three-backtick one). A block with a language inside one of the same mark is
-    counted, so the outer block ends at its own last line. None when nothing closes it."""
-    mark = _FENCE.match(lines[i]).group(2)
-    same = re.compile(rf"^\s*{re.escape(mark[0])}{{{len(mark)},}}([^`]*)$")
-    depth = 1
-    for j in range(i + 1, len(lines)):
-        if m := same.match(lines[j]):
-            depth += 1 if m.group(1).strip(f"{mark[0]} \t") else -1
-            if not depth:
-                return j
-    return None
-
-
-def _is_open(text: str) -> bool:
-    """Whether a code block starts in `text` and does not end there."""
-    lines, i = text.splitlines(), 0
-    while i < len(lines):
-        if _FENCE.match(lines[i]):
-            end = _fence_end(lines, i)
-            if end is None:
-                return True
-            i = end
-        i += 1
-    return False
-
-
 _TITLE_ID = re.compile(r"^<!-- t\d+ -->\n")      # a second title's marker, which Document.parse leaves in the text
 
 
 def _join_code(elements: list[Element]) -> list[Element]:
-    """The document model splits at blank lines, so a code block with one inside is several elements (a `# comment`
-    in it even a title). Here they are one again. A block nothing closes stays as it is, so it never takes in the
-    rest of the page."""
+    """A document saved by 0.7.3 or earlier has a code block with blank lines in it as several elements (a `# comment`
+    in it even as a title). Here they are one again. A block nothing closes stays as it is."""
+    lines, start = [], []               # every element's lines, a blank line between two; each one's first line
+    for e in elements:
+        start.append(len(lines))
+        raw = Document([replace(e, id="")]).render(markers=False).rstrip("\n")
+        lines += [*(_TITLE_ID.sub("", raw) if e.kind == "paragraph" else raw).split("\n"), ""]
+    ends, stop = code_ends(lines), [*start[1:], len(lines)]
     out, i = [], 0
     while i < len(elements):
-        e = elements[i]
+        first, k = i, start[i]
+        while elements[first].kind == "paragraph" and k < stop[i]:
+            if k not in ends and fence(lines[k]):
+                break                   # nothing closes it: _text shows the rest of this element as code
+            k = ends.get(k, k) + 1
+            while k > stop[i]:
+                i += 1
+        e = elements[first]
+        out.append(e if i == first else replace(e, text="\n".join(lines[start[first]:stop[i] - 1])))
         i += 1
-        if e.kind == "paragraph" and _is_open(e.text):
-            text = e.text
-            for j in range(i, len(elements)):
-                more = Document([replace(elements[j], id="")]).render(markers=False).rstrip("\n")
-                text += "\n\n" + _TITLE_ID.sub("", more)
-                if ("```" in more or "~~~" in more) and not _is_open(text):
-                    e, i = replace(e, text=text), j + 1
-                    break
-        out.append(e)
     return out
 
 
 def _text(text: str) -> str:
     """A paragraph element: its code blocks as <pre>, the text around them as blocks."""
     lines, out, run, i = text.strip("\n").splitlines(), [], [], 0
+    ends = code_ends(lines)
     while i < len(lines):
-        m = _FENCE.match(lines[i])
-        if not m:
+        if not fence(lines[i]):
             run.append(lines[i])
             i += 1
             continue
         if run:
             out.append(_block("\n".join(run)))
             run = []
-        end = _fence_end(lines, i)
-        code = [re.sub(rf"^\s{{0,{len(m.group(1))}}}", "", ln) for ln in lines[i + 1:end]]
+        end, indent = ends.get(i, len(lines)), len(lines[i]) - len(lines[i].lstrip())
+        code = [re.sub(rf"^\s{{0,{indent}}}", "", ln) for ln in lines[i + 1:end]]
         out.append("<pre><code>" + html.escape("\n".join(code), quote=False) + "</code></pre>")
-        i = len(lines) if end is None else end + 1
+        i = end + 1
     if any(ln.strip() for ln in run):
         out.append(_block("\n".join(run)))
     return "\n".join(out)

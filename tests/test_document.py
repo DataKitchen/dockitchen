@@ -183,3 +183,12 @@ def test_a_code_block_nothing_closes_does_not_take_in_the_rest():
 def test_text_and_a_heading_right_above_a_code_block():
     d = Document.parse("## H\nRun:\n```\na\n\nb\n```\nThen stop.\n")
     assert [(e.kind, e.text) for e in d.elements] == [("heading", "H"), ("paragraph", "Run:\n```\na\n\nb\n```\nThen stop.")]
+
+
+def test_a_long_line_of_tildes_or_spaces_reads_fast():
+    import time
+    start = time.process_time()
+    for line in ("~" * 50_000 + "`", "~~~" + " " * 50_000 + "`"):
+        assert Document.parse(line).elements[0].text == line
+    Document.parse("```py\nx\n\n" * 5_000)
+    assert time.process_time() - start < 2

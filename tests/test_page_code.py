@@ -3,6 +3,7 @@ left over, however the document model split the block."""
 from __future__ import annotations
 
 import re
+import time
 
 from dockitchen.engine.document import Document
 from dockitchen.engine.page import render_page
@@ -75,3 +76,12 @@ def test_a_block_can_hold_others_with_the_same_mark():
 def test_an_unclosed_block_does_not_end_at_a_later_one():
     body = page("# T\n\n```sql\nlost\n\n## Next\n\n```py\ny\n```\n\nAfter.")
     assert "<h2>Next</h2>" in body and "<pre><code>y</code></pre>" in body and "<p>After.</p>" in body
+
+
+def test_many_unclosed_blocks_do_not_slow_the_page():
+    """Each one was once looked for to the end of the document again: 800 took 39 s."""
+    text = "# T\n\n" + "```py\nx = 1\n\n" * 800
+    start = time.process_time()
+    out = render_page(text, "demo", "s1")
+    assert time.process_time() - start < 2
+    assert out.count("<pre>") == 800
