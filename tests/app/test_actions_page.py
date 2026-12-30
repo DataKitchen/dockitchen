@@ -425,6 +425,26 @@ def test_a_job_that_ends_before_the_canvas_sees_it_run_still_clears_the_banner(p
 
 # ---------- branch, then pick a version ----------
 
+def test_the_open_box_stays_until_the_new_steps_box_is_drawn(page, bproc):
+    """While a job runs, the state can name its new step before the canvas's data has that step's box (a branch did).
+    The box that is open stays open, and the canvas moves to the new step as soon as its box is there: before, the
+    panel closed and never opened again."""
+    f = open_settled(page, bproc, "/docs/banner-me")
+    assert f.evaluate("() => DKCanvas.current().step") == "s001"
+    push = """(ready) => { const h = window.__DK_HOST__; h.openOn = { step: 's999', panel: 'text' };
+      return h.data().then((d) => {
+        if (ready) d.nodes.push({ ...d.nodes.find((n) => n.id === 's001-out'), id: 's999-out' });
+        h._data.forEach((cb) => cb(d)); }); }"""
+    for _ in range(2):                                            # a second refresh without the box changes nothing
+        f.evaluate(push, False)
+        assert f.evaluate("() => DKCanvas.current().step") == "s001" and f.is_visible("#insp.open")
+    f.evaluate(push, True)
+    assert f.evaluate("() => DKCanvas.current().step") == "s999" and f.is_visible("#insp.open")
+    f.evaluate("() => document.getElementById('iclose').click()")
+    f.evaluate(push, True)                                        # closed by the person: a refresh leaves it closed
+    assert f.evaluate("() => DKCanvas.current().step") is None
+
+
 def test_branch_then_pick_version(page, bproc, bws):
     doc = "branch-me"
     f = open_settled(page, bproc, f"/docs/{doc}")

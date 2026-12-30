@@ -235,7 +235,8 @@ def test_status_progress_tail(ws):
                        "done_calls", "estimate_calls", "percent", "left_s", "label", "added_steps", "ran_steps",
                        "phase"}   # 2.5 Task 7; `phase` 0.6.0
     assert st["job"] == job_id and st["finished_at"] is None and st["elapsed_s"] >= 0
-    assert jobs.result(job_id, ws.root) == {**st, "elapsed_s": jobs.result(job_id, ws.root)["elapsed_s"]}
+    res = jobs.result(job_id, ws.root)                    # read once: elapsed_s moves on between two reads
+    assert res == {**st, "elapsed_s": res["elapsed_s"]} and res["elapsed_s"] >= st["elapsed_s"]
 
 
 BODY = 'First line.\n\nSay "it" and \'that\'; $(rm -rf ~) `uname` $HOME \\n * ? [a]\n--yes\n'

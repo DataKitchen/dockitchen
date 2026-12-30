@@ -28,7 +28,7 @@ WAIT_S = 20
 def _cmd(p: psutil.Process) -> list[str]:
     try:
         return p.cmdline()
-    except (psutil.Error, OSError):
+    except (psutil.Error, OSError, SystemError):     # SystemError: psutil on macOS, for a process that is just ending
         return []
 
 

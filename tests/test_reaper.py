@@ -107,6 +107,15 @@ def test_a_run_killed_outright_is_cleaned_up_by_the_next_one(tmp_path):
         reaper._stop_servers([psutil.Process(pid)] if psutil.pid_exists(pid) else [], [tmp_path])
 
 
+def test_a_process_psutil_cannot_read_is_skipped():
+    """On macOS psutil can raise SystemError ("returned a result with an exception set") for a process that ends while
+    its command line is read. It ended the clean-up, and the servers stayed."""
+    class Ending:
+        def cmdline(self):
+            raise SystemError("<built-in function proc_cmdline> returned a result with an exception set")
+    assert reaper._cmd(Ending()) == []
+
+
 def test_serve_config_reads_only_servers():
     assert reaper.serve_config(["/v/bin/dockitchen", "serve", "--config", "/t/a.yaml"]) == Path("/t/a.yaml")
     assert reaper.serve_config(["python", "-m", "dockitchen", "serve", "--config", "/t/a.yaml"]) == Path("/t/a.yaml")
