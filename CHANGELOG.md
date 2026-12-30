@@ -2,7 +2,7 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
-## Unreleased
+## 0.7.4 (2026-12-30)
 
 - Fixed: while a job wrote new versions of a document, the canvas's open panel could close and stay closed after the
   job finished. The open box now stays until the new version's box is drawn, and the canvas then opens it.
@@ -18,6 +18,7 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   voice and answer page ask for. Any bracketed note of one to four words and "needed:" counts as an open slot, such
   as `[number needed: ...]` or `[customer quote needed: ...]`. Before, only `[story needed: ...]` and a few fixed
   wordings did, so such a draft could go out with the note in its text.
+- Docs: the README and the docs home page show an animated walkthrough.
 
 ## 0.7.3 (2026-12-30)
 
