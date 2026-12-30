@@ -14,10 +14,10 @@ The destination file goes in the content repo, written in a clone and committed.
 
 ## Install it
 
-The package isn't on PyPI yet. Install it from the DocKitchen repo, into the same Python environment as DocKitchen:
+Install it from PyPI, into the same Python environment as DocKitchen:
 
 ```text
-pip install "git+https://github.com/DataKitchen/dockitchen@v0.7.2#subdirectory=plugins/dockitchen-ghost"
+pip install dockitchen-ghost
 dockitchen plugins
 ```
 
@@ -25,7 +25,7 @@ dockitchen plugins
 install line or `uv tool install`, add the package to that tool instead, and keep the extras you had:
 
 ```text
-uv tool install --python 3.12 "dockitchen[anthropic,litellm]" --with "git+https://github.com/DataKitchen/dockitchen@v0.7.2#subdirectory=plugins/dockitchen-ghost"
+uv tool install --python 3.12 "dockitchen[anthropic,litellm]" --with dockitchen-ghost
 ```
 
 [Install a plugin](install-a-plugin.md) has pipx, removing a plugin, and upgrading DocKitchen without losing it.

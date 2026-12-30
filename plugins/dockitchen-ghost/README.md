@@ -13,20 +13,20 @@ been tried with a real Ghost account or Ghost(Pro) yet.
 
 ## Install
 
-It isn't on PyPI yet. Install it from the DocKitchen repo, into the same Python environment as DocKitchen. Once it is
-published, its PyPI name will be `dockitchen-ghost`. Use the line for the way you installed DocKitchen:
+Install it from PyPI, into the same Python environment as DocKitchen. Use the line for the way you installed
+DocKitchen:
 
 ```sh
 # the install line (install.sh, install.ps1) or uv tool install: install DocKitchen again with Ghost added.
 # Keep the extras you had; uv installs only what the command names.
 uv tool install --python 3.12 "dockitchen[anthropic,litellm]" \
-  --with "git+https://github.com/DataKitchen/dockitchen@v0.7.2#subdirectory=plugins/dockitchen-ghost"
+  --with dockitchen-ghost
 
 # pipx
-pipx inject dockitchen "git+https://github.com/DataKitchen/dockitchen@v0.7.2#subdirectory=plugins/dockitchen-ghost"
+pipx inject dockitchen dockitchen-ghost
 
 # pip, in DocKitchen's virtualenv
-pip install "git+https://github.com/DataKitchen/dockitchen@v0.7.2#subdirectory=plugins/dockitchen-ghost"
+pip install dockitchen-ghost
 ```
 
 Then check it:
