@@ -140,7 +140,8 @@ ASSET_SHA256 = {
     # 0.7.1: a job banner whose job ended within 3 s still clears; a live refresh keeps the text's scroll and the
     # Comment/Image buttons stay on their block until the pointer moves
     # 0.7.2: a live redraw keeps keyboard focus on the box that had it
-    "flow_canvas.html": "582e2f2e7a91f633b5088eaf921d654eb7ecbf947c6049e8e00984e7e16d683f",
+    # after 0.7.3: the open box stays open until a job's new step has its box in the data
+    "flow_canvas.html": "b3e6824885fad4aad7425d77c9cb099fb9b7ca4dc8a80408bc347f1ce331f1d8",
     # 2026-12-26 (0.6.5): "publish it" goes live, after Claude says so; agents_live: false makes it a draft
     "instructions.html": "689d089d9360dcae92ed85048a9562402f4498e079475cbb8239f04cccc6cff3",
     "library.html": "64ad62aa83c1f8e627c841b350c0be57a7f38d18132df814a0d49ab8475c0253",

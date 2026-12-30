@@ -3457,8 +3457,11 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (o.panel === 'picks') n = (D.picks && stepOf(D.picks) === o.step && D.nodes.find((x) => x.id === D.picks))
       || D.nodes.find((x) => x.id === o.step + '-pick' && x.points) || (o.step && stepNode(o.step));
     else if (o.panel === 'text' && o.step) n = o.step === 'seed' ? D.nodes.find((x) => /-brief$/.test(x.id)) || null : stepNode(o.step);
-    LASTOPEN = (o.step || '') + '/' + (o.panel || '');
-    if (n) open(n, true); else if (cur) close();
+    // the state can name a job's new step before its box is in the data (a branch): keep the open box, and look again
+    // on the next data
+    const due = !n && !!o.step && o.panel !== 'diagram', keep = due && cur && D.nodes.find((x) => x.id === cur.n.id);
+    LASTOPEN = due ? '' : (o.step || '') + '/' + (o.panel || '');
+    if (n || keep) open(n || keep, true); else if (cur) close();
   }
   let LASTOPEN = '';
   function appData(d) {   // new data from the host (a doc event): redraw in place, keep the open box unless openOn moved
