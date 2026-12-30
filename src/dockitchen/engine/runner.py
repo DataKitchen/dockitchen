@@ -25,7 +25,7 @@ from dockitchen.backends.limits import UsageLimitError
 from dockitchen.backends.images import NoImageBackend, get_image_backend
 from dockitchen.engine import ids
 from dockitchen.engine.config import doc_paths, docs_root
-from dockitchen.engine.document import Document, Element, image_requests_to_placeholders
+from dockitchen.engine.document import Document, Element, image_requests_to_placeholders, saved_ids
 from dockitchen.engine.guard import run_guard
 from dockitchen.engine.locks import load_locks
 from dockitchen.engine.personas import Persona, load_persona, qualify, run_check
@@ -321,7 +321,7 @@ def _used_ids(doc: str, parent: Document) -> set[str]:
     """Every id ever seen in this document's build/ (ids are never reused)."""
     used = {i for i in parent.ids() if i}
     for p in doc_paths(doc).build.glob("*/runs/*/document.md"):
-        used |= {i for i in Document.parse(p.read_text()).ids() if i}
+        used |= saved_ids(p.read_text())
     return used
 
 

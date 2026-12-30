@@ -8,11 +8,10 @@ from __future__ import annotations
 
 import html
 import re
-from dataclasses import replace
 from pathlib import Path
 from urllib.parse import quote
 
-from dockitchen.engine.document import Document, Element
+from dockitchen.engine.document import Document
 
 CSS = """
 :root{--bg:#f7f9f7;--fg:#14202e;--mute:#5b6470;--line:#e5e7eb;--g:#138549;--card:#fff}
@@ -85,42 +84,6 @@ def _fence_end(lines: list[str], i: int) -> int | None:
     return next((j for j in range(i + 1, len(lines)) if close.match(lines[j])), None)
 
 
-def _is_open(text: str) -> bool:
-    """Whether a code block starts in `text` and does not end there."""
-    lines, i = text.splitlines(), 0
-    while i < len(lines):
-        if _FENCE.match(lines[i]):
-            end = _fence_end(lines, i)
-            if end is None:
-                return True
-            i = end
-        i += 1
-    return False
-
-
-_TITLE_ID = re.compile(r"^<!-- t\d+ -->\n")      # a second title's marker, which Document.parse leaves in the text
-
-
-def _join_code(elements: list[Element]) -> list[Element]:
-    """The document model splits at blank lines, so a code block with one inside is several elements (a `# comment`
-    in it even a title). Here they are one again. A block nothing closes stays as it is, so it never takes in the
-    rest of the page."""
-    out, i = [], 0
-    while i < len(elements):
-        e = elements[i]
-        i += 1
-        if e.kind == "paragraph" and _is_open(e.text):
-            text = e.text
-            for j in range(i, len(elements)):
-                more = Document([replace(elements[j], id="")]).render(markers=False).rstrip("\n")
-                text += "\n\n" + _TITLE_ID.sub("", more)
-                if ("```" in more or "~~~" in more) and not _is_open(text):
-                    e, i = replace(e, text=text), j + 1
-                    break
-        out.append(e)
-    return out
-
-
 def _text(text: str) -> str:
     """A paragraph element: its code blocks as <pre>, the text around them as blocks."""
     lines, out, run, i = text.strip("\n").splitlines(), [], [], 0
@@ -170,7 +133,7 @@ def render_page(doc_text: str, doc_name: str, step: str, show_ids: bool = False,
     a link to the document's own page, in the header line."""
     d = Document.parse(doc_text)
     out, title = [], doc_name
-    for e in _join_code(d.elements):
+    for e in d.elements:
         tag = f'<span class="id">{html.escape(e.id)}</span>' if show_ids and e.id else ""
         if e.kind == "title":
             title = e.text

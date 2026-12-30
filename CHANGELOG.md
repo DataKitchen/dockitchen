@@ -8,6 +8,11 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   job finished. The open box now stays until the new version's box is drawn, and the canvas then opens it.
 - Fixed: the Read tab and `current.html` showed a code block as plain text with its ``` marks. It is now a code block,
   also when it has blank lines, holds another code block, or sits in a list.
+- Fixed: saving a document split a code block at its blank lines. A `# comment` after a blank line became a title, got a
+  blank line below it, and could leave a marker such as `<!-- t2 -->` in the code. A code block is now one paragraph
+  with one id, and markers an earlier version left in one go away the next time the document is saved.
+- Fixed: the canvas could offer text editing on a paragraph with a code block right below its text, and saving that
+  edit could damage the code. Such a paragraph now takes comments only.
 
 ## 0.7.3 (2026-12-30)
 
