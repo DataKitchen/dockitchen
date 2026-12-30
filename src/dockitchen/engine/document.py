@@ -3,10 +3,15 @@
 Markers are HTML comments on the line above an element:
   <!-- t -->  <!-- h:intro -->  <!-- p:p3 -->  <!-- img:hero [placeholder] -->
 Paragraph ids drop the "p:" prefix (marker p:p3 is element id p3).
+
+Elements are split at blank lines, except inside a code block: a ``` or ~~~ block is part of one paragraph, blank lines
+and `# comments` included. A block saved by 0.7.3 or earlier was split there too, each part under its own marker; it is read
+the way it was saved, so the document's text, hashes and ids stay as they were.
 """
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from typing import Literal, Optional
 
@@ -15,6 +20,9 @@ MARKER_RE = re.compile(r"^<!--\s*(t|h:\S+|p:\S+|img:\S+|p\d+)(\s+placeholder)?\s
 IMG_RE = re.compile(r"^!\[(.*)\]\((.*)\)$")
 CAPTION_RE = re.compile(r"^\*Caption:\s?(.*)\*$")
 HEAD_RE = re.compile(r"^(#{1,3}) (.*)$")
+_FENCE_RE = re.compile(r"\s*(`{3,}|~{3,})")
+# a marker line as `render` writes it; `t2` (a second title's id) is one here only, never above an element
+_IN_CODE_MARKER_RE = re.compile(r"^<!--\s*(t\d*|h:\S+|p:\S+|img:\S+|p\d+)(\s+placeholder)?\s*-->$")
 
 
 @dataclass
@@ -77,21 +85,63 @@ def _block_for(lines: list[str], marker: Optional[re.Match]) -> Element:
     return Element(eid, "paragraph", None, "\n".join(lines))
 
 
+def fence(line: str) -> Optional[tuple[str, int, bool]]:
+    """(mark character, its length, whether a language follows) when the line opens or closes a code block."""
+    m = _FENCE_RE.match(line)
+    if not m or "`" in line[m.end():]:
+        return None
+    return m.group(1)[0], len(m.group(1)), bool(line[m.end():].strip())
+
+
+def code_ends(lines: list[str]) -> dict[int, int]:
+    """{line that can open a code block: the line that closes it}. A block nothing closes is left out, so it never
+    takes in the rest of the document. The closing line has the same mark, at least as long, and no language. A block
+    with a language inside one of the same mark is counted, so the outer block ends at its own last line.
+
+    One pass per mark, however many blocks are open: a line's depth goes up at each fence with a language and down at
+    each one without, and a block ends at the first later fence below its own depth (`waiting` holds the open ones)."""
+    fences = [(i, f) for i, ln in enumerate(lines) if (f := fence(ln))]
+    ends: dict[int, int] = {}
+    for char, size in {f[:2] for _, f in fences}:
+        depth, waiting = 0, []          # waiting: (line, depth just after it, whether it has this very mark)
+        for i, (c, n, language) in fences:
+            if c != char or n < size:
+                continue
+            depth += 1 if language else -1
+            while waiting and waiting[-1][1] > depth:
+                j, _, own = waiting.pop()
+                if own:
+                    ends[j] = i
+            waiting.append((i, depth, n == size))
+    return ends
+
+
 @dataclass
 class Document:
     elements: list[Element] = field(default_factory=list)
 
     @classmethod
-    def parse(cls, text: str) -> "Document":
+    def parse(cls, text: str, whole_code: bool = True) -> "Document":
+        """`whole_code=False`: split code blocks at their blank lines too, as 0.7.3 did (the output of a step made
+        then, so its replay gives the same ids)."""
         blocks: list[list[str]] = []
         cur: list[str] = []
-        for line in text.split("\n"):
-            if line.strip() == "":
-                if cur:
-                    blocks.append(cur)
-                    cur = []
-            else:
-                cur.append(line)
+        src, k = text.split("\n"), 0
+        ends = code_ends(src) if whole_code else {}
+        # a marker with a blank line above it, inside a code block: the block was saved in parts
+        parts = [i for i in range(1, len(src)) if not src[i - 1].strip() and _IN_CODE_MARKER_RE.match(src[i].strip())] \
+            if ends else []
+        while k < len(src):
+            end = ends.get(k)
+            if end is not None and bisect_left(parts, k + 1) == bisect_left(parts, end):
+                cur += src[k:end + 1]
+                k = end
+            elif src[k].strip():
+                cur.append(src[k])
+            elif cur:
+                blocks.append(cur)
+                cur = []
+            k += 1
         if cur:
             blocks.append(cur)
         elements: list[Element] = []

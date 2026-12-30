@@ -129,3 +129,66 @@ def test_pre_0_2_8_bare_image_markers_are_repaired():
     d = Document.parse("<!-- p:p31 -->\n<!-- p29 -->\n![UI](images/out/ui.webp)\n")
     assert [(e.id, e.kind, e.image.path) for e in d.elements] == [("p31", "image", "images/out/ui.webp")]
     assert d.render() == "<!-- p:p31 -->\n![UI](images/out/ui.webp)\n"
+
+
+# -- code blocks: one paragraph, blank lines and comments included ---------------------------------------------------
+
+CODE = "```bash\necho one\n\n# a comment\npip install acme\n\n\n- two\n\n![x](y.png)\n```"
+
+
+def _saved(text):
+    d = Document.parse(text)
+    d.assign_ids(set())
+    return d.render()
+
+
+def test_code_block_is_one_paragraph_and_saves_exactly():
+    text = f"# T\n\n## Setup\n\n{CODE}\n\nAfter.\n"
+    d = Document.parse(text)
+    assert [e.kind for e in d.elements] == ["title", "heading", "paragraph", "paragraph"]
+    assert d.elements[2].text == CODE
+    saved = _saved(text)
+    assert Document.parse(saved).render(markers=False) == text
+    assert Document.parse(saved).render() == saved
+
+
+def test_a_block_saved_in_parts_reads_and_saves_as_it_was():
+    old = "<!-- p:p1 -->\n```\na\n\n<!-- h:c -->\n## c\n\n<!-- p:p2 -->\nb\n```\n\n<!-- p:p3 -->\nAfter.\n"
+    d = Document.parse(old)
+    assert d.ids() == ["p1", "h:c", "p2", "p3"]
+    assert d.render() == old
+
+
+def test_an_older_steps_output_is_split_as_before():
+    d = Document.parse("```\na\n\nb\n```\n", whole_code=False)
+    assert [e.text for e in d.elements] == ["```\na", "b\n```"]
+
+
+def test_a_marker_shown_as_code_stays():
+    text = "```md\n<!-- p:p9 -->\nText\n```"
+    assert Document.parse(text).elements[0].text == text
+
+
+def test_a_code_block_that_holds_another_ends_at_its_own_last_line():
+    for text in ("````md\na\n\n```sql\nx\n\ny\n```\n\nb\n````", "```md\na\n\n```sql\nx\n\ny\n```\n\nb\n```"):
+        d = Document.parse(text + "\n\n## Next\n\nAfter.\n")
+        assert [e.text for e in d.elements] == [text, "Next", "After."]
+
+
+def test_a_code_block_nothing_closes_does_not_take_in_the_rest():
+    d = Document.parse("```sql\nx\n\n## Next\n\n```py\ny\n```\n\nAfter.\n")
+    assert [e.kind for e in d.elements] == ["paragraph", "heading", "paragraph", "paragraph"]
+
+
+def test_text_and_a_heading_right_above_a_code_block():
+    d = Document.parse("## H\nRun:\n```\na\n\nb\n```\nThen stop.\n")
+    assert [(e.kind, e.text) for e in d.elements] == [("heading", "H"), ("paragraph", "Run:\n```\na\n\nb\n```\nThen stop.")]
+
+
+def test_a_long_line_of_tildes_or_spaces_reads_fast():
+    import time
+    start = time.process_time()
+    for line in ("~" * 50_000 + "`", "~~~" + " " * 50_000 + "`"):
+        assert Document.parse(line).elements[0].text == line
+    Document.parse("```py\nx\n\n" * 5_000)
+    assert time.process_time() - start < 2

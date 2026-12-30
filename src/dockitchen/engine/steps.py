@@ -39,6 +39,9 @@ POSITION_RE = re.compile(r"start|end|after:h:\S+")
 # Writing steps made after 0.2.8 record `placeholders: true`: only they get the image rule in their prompt and the
 # placeholder clean-up, so a step recorded before replays byte-for-byte (check-replay compares prompt.md) (2026-12-14)
 PLACEHOLDER_ACTIONS = frozenset({"draft", "revise", "rewrite", "apply-review"})
+# Steps made after 0.7.3 that write text record `whole_code: true`: a code block in their output is one paragraph. An
+# older step's output is still split at the blank lines in it, so its replay gives the same ids (document.py).
+WHOLE_CODE_ACTIONS = PLACEHOLDER_ACTIONS | {"edit", "python", "plugin"}
 
 
 @dataclass
@@ -63,6 +66,10 @@ class Step:
     body: str = ""
     path: Optional[Path] = None
     extra: dict = field(default_factory=dict)
+
+
+def whole_code(step: Step) -> bool:
+    return bool(step.extra.get("whole_code"))
 
 
 def _empty(v) -> bool:
@@ -90,6 +97,8 @@ def save_step(step: Step) -> None:
         step.extra["by"] = made_by()      # a new step only: an old step's file is never rewritten for it
     if step.action in PLACEHOLDER_ACTIONS and not step.path.exists() and "placeholders" not in step.extra:
         step.extra["placeholders"] = True     # a new file only (every way a step is made comes here); never an old one
+    if step.action in WHOLE_CODE_ACTIONS and not step.path.exists() and "whole_code" not in step.extra:
+        step.extra["whole_code"] = True
     meta = {}
     for k in KEY_ORDER:
         v = getattr(step, k)

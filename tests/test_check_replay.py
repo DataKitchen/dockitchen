@@ -126,6 +126,31 @@ def test_check_replay_old_document_has_no_prompt_change(recorded_old, capsys):
     assert "prompt.md differs" not in out
 
 
+CODE_DRAFT = DRAFT.replace("Point the profiler", "```bash\none\n\n## two\nthree\n\nfour\n```\n\nPoint the profiler")
+CODE_APPLY = ("<text># Profile a table in ten minutes\n\n## Intro\n\nCaught at 4:05.\n\n"
+              "```bash\none\n\n## two\nthree\n\nfour\n```\n\nRead the report.</text>\nApplied the point.")
+
+
+@pytest.mark.parametrize("old", [True, False])
+def test_check_replay_a_document_with_a_code_block(monkeypatch, tmp_path, capsys, old):
+    """Steps recorded by 0.7.3 (no `whole_code:`) split a code block at its blank lines; their replay still does. A
+    new step keeps the block in one piece."""
+    import sys
+
+    from dockitchen.engine import steps
+    me = sys.modules[__name__]
+    monkeypatch.setattr(me, "DRAFT", CODE_DRAFT)
+    monkeypatch.setattr(me, "APPLY", CODE_APPLY)
+    if old:
+        monkeypatch.setattr(steps, "WHOLE_CODE_ACTIONS", frozenset())
+    for root in _record(monkeypatch, tmp_path):
+        docs = [f.read_text() for f in (root / "docs" / DOC / "build").glob("*/runs/*/document.md")]
+        whole = ["```bash\none\n\n## two\nthree\n\nfour\n```" in t for t in docs]
+        assert docs and (not any(whole) if old else all(whole))
+        code, out = _check(capsys, DOC)
+        assert code == 0, out
+
+
 def test_new_document_records_the_flag_and_the_rule(recorded):
     steps_dir = recorded / "docs" / DOC / "recipe" / "steps"
     flagged = sorted(f.name for f in steps_dir.glob("*.md") if "placeholders: true" in f.read_text())

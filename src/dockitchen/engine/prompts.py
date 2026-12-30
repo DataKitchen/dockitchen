@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 from dockitchen.engine.document import Document, Element
-from dockitchen.engine.steps import Step
+from dockitchen.engine.steps import Step, whole_code
 from dockitchen.engine.store import sha
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
@@ -191,11 +191,11 @@ def _single_line(text: str, what: str) -> str:
     return e.text.strip()
 
 
-def _paragraphs(text: str, target: Optional[str]) -> list[Element]:
+def _paragraphs(text: str, target: Optional[str], whole: bool) -> list[Element]:
     first = next((ln for ln in text.split("\n") if ln.strip()), "")
     if first.lstrip().startswith("#"):
         raise OutputError("paragraph text must not start with '#' (it would parse as a heading)")
-    els = Document.parse(text).elements
+    els = Document.parse(text, whole).elements
     if not els or any(e.kind != "paragraph" for e in els):
         raise OutputError("expected one or more paragraphs, got a heading or image")
     for e in els:
@@ -213,11 +213,11 @@ def validate_output(step: Step, text: str, parent: Document):
     """
     if step.action == "review":
         return text
-    scope, target = step.scope, step.target
+    scope, target, whole = step.scope, step.target, whole_code(step)
     if not text.strip():
         raise OutputError("the <text> block is empty")
     if scope == "document":
-        doc = Document.parse(text)
+        doc = Document.parse(text, whole)
         if not any(e.kind == "title" for e in doc.elements):
             raise OutputError("the document has no title line (# Title)")
         if step.action in ("revise", "rewrite", "apply-review"):
@@ -228,7 +228,7 @@ def validate_output(step: Step, text: str, parent: Document):
                     raise OutputError(f"output has marker {mk}, which is not in the document")
         return doc
     if step.action == "draft" and scope == "section":
-        els = Document.parse(text).elements
+        els = Document.parse(text, whole).elements
         if not els or els[0].kind != "heading" or els[0].level != 2:
             raise OutputError("the section draft must start with a ## heading")
         if target:
@@ -244,10 +244,10 @@ def validate_output(step: Step, text: str, parent: Document):
             level = parent.get(target).level or 2
         return [Element(target or "", "heading", level, _single_line(text, "heading"))]
     if scope == "paragraph":
-        return _paragraphs(text, target)
+        return _paragraphs(text, target, whole)
     if scope in ("section", "subsection"):
         want = 2 if scope == "section" else 3
-        els = Document.parse(text).elements
+        els = Document.parse(text, whole).elements
         if not els or els[0].kind != "heading" or els[0].level != want:
             raise OutputError(f"the {scope} must start with a level-{want} heading")
         if step.action in ("revise", "rewrite", "apply-review"):

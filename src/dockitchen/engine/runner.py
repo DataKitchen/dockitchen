@@ -35,7 +35,7 @@ from dockitchen.engine.prompts import (TEMPLATE_ACTIONS, TEMPLATE_DIR, OutputErr
                             parse_output, validate_output, WEB_RULE)
 from dockitchen.engine.reviews import PACK_LIST, WEB_LIST, untrusted_reviewers
 from dockitchen.engine.pyexec import Ctx, load_py_step, resolve_run_path
-from dockitchen.engine.steps import Step, list_steps
+from dockitchen.engine.steps import Step, list_steps, whole_code
 from dockitchen.engine.store import commit_run, input_hashes, latest_document, latest_run, new_run, sha
 from dockitchen.engine import memo
 
@@ -927,7 +927,8 @@ def _edit_many(r: _Run) -> Document:
     for e in items:
         one = copy.copy(st)
         one.scope, one.target, one.base, one.body, one.extra = (e.get("scope") or edits.scope_of(e["target"]),
-                                                                e["target"], e.get("base"), e["text"], {})
+                                                                e["target"], e.get("base"), e["text"],
+                                                                {"whole_code": whole_code(st)})
         _replace_scope(d, one, _edited(r, one, r.parent.get(e["target"]), e["text"].strip()))
         r.lines.append(f"{e['target']}: edit applied on base {e.get('base')}")
     _finish_ids(r, d)
@@ -937,7 +938,7 @@ def _edit_many(r: _Run) -> Document:
 def _edited(r: _Run, st: Step, target_el: Element, body: str) -> list[Element]:
     """What a single edit of `st.target` (as `target_el` was in the parent) puts in its place."""
     if st.scope in ("section", "subsection"):
-        new = Document.parse(body).elements
+        new = Document.parse(body, whole_code(st)).elements
         _reject_reused_markers(r, new, set(r.parent.scope_ids(st.scope, st.target)))
         if new:
             new[0].id = st.target
@@ -957,7 +958,7 @@ def _edited(r: _Run, st: Step, target_el: Element, body: str) -> list[Element]:
         # recorded with `remove: true` takes it out
         new = []
     else:
-        new = Document.parse(body).elements or [Element("", "paragraph", None, "")]
+        new = Document.parse(body, whole_code(st)).elements or [Element("", "paragraph", None, "")]
         for e in new:
             e.id = ""
         new[0].id = st.target
@@ -1134,7 +1135,7 @@ def _python_in_venv(r: _Run, path: Path, ctx: Ctx) -> Document:
         raise _Stopped("python-error", f"{st.run}: {out['error']}")
     ctx.saved += out.get("saved") or []
     ctx.assets += out.get("assets") or []
-    return Document.parse(out["doc_text"])
+    return Document.parse(out["doc_text"], whole_code(st))
 
 
 # -- step plugins (subprocess protocol, engine/step_host.py) ------------------------------------------------
@@ -1405,7 +1406,7 @@ def _plugin(r: _Run, backend, fresh: bool) -> Document:
         r.lines.append(f"variants: {', '.join(res.variants)}")
     if res.assets:
         r.lines.append(f"assets: {', '.join(res.assets)}")
-    d = Document.parse(res.document)
+    d = Document.parse(res.document, whole_code(st))
     ctx = Ctx(r.run_dir)
     ctx.saved = list(res.assets)
     _link_saved_images(r, d, ctx)

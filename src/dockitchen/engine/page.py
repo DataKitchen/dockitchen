@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import html
 import re
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import quote
 
-from dockitchen.engine.document import Document
+from dockitchen.engine.document import Document, Element, code_ends, fence
 
 CSS = """
 :root{--bg:#f7f9f7;--fg:#14202e;--mute:#5b6470;--line:#e5e7eb;--g:#138549;--card:#fff}
@@ -25,6 +26,8 @@ p{margin:0 0 16px}a{color:var(--g)}code{font-size:.9em;background:var(--card);bo
 figure{margin:24px 0 28px}figure img{width:100%;height:auto;display:block;border-radius:8px;border:1px solid var(--line);background:#fff}
 figcaption{color:var(--mute);font-size:14px;margin-top:8px}.ph{padding:40px 16px;text-align:center;border:2px dashed var(--line);border-radius:8px;color:var(--mute)}
 .id{font:11px ui-monospace,Menlo,monospace;color:var(--mute);opacity:.7;margin-right:6px}
+pre{margin:0 0 20px;padding:12px 14px;overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:8px;font-size:15px;line-height:1.5}
+pre code{padding:0;border:0;background:none}
 blockquote{margin:0 0 16px;padding:4px 16px;border-left:3px solid var(--g);color:var(--mute)}
 ul,ol{margin:0 0 16px;padding-left:24px}
 .tw{overflow-x:auto;margin:0 0 20px}table{border-collapse:collapse;width:100%;font-size:15px;line-height:1.5}
@@ -71,6 +74,54 @@ def _table(lines: list[str]) -> str:
     return f'<div class="tw"><table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>'
 
 
+_TITLE_ID = re.compile(r"^<!-- t\d+ -->\n")      # a second title's marker, which Document.parse leaves in the text
+
+
+def _join_code(elements: list[Element]) -> list[Element]:
+    """A document saved by 0.7.3 or earlier has a code block with blank lines in it as several elements (a `# comment`
+    in it even as a title). Here they are one again. A block nothing closes stays as it is."""
+    lines, start = [], []               # every element's lines, a blank line between two; each one's first line
+    for e in elements:
+        start.append(len(lines))
+        raw = Document([replace(e, id="")]).render(markers=False).rstrip("\n")
+        lines += [*(_TITLE_ID.sub("", raw) if e.kind == "paragraph" else raw).split("\n"), ""]
+    ends, stop = code_ends(lines), [*start[1:], len(lines)]
+    out, i = [], 0
+    while i < len(elements):
+        first, k = i, start[i]
+        while elements[first].kind == "paragraph" and k < stop[i]:
+            if k not in ends and fence(lines[k]):
+                break                   # nothing closes it: _text shows the rest of this element as code
+            k = ends.get(k, k) + 1
+            while k > stop[i]:
+                i += 1
+        e = elements[first]
+        out.append(e if i == first else replace(e, text="\n".join(lines[start[first]:stop[i] - 1])))
+        i += 1
+    return out
+
+
+def _text(text: str) -> str:
+    """A paragraph element: its code blocks as <pre>, the text around them as blocks."""
+    lines, out, run, i = text.strip("\n").splitlines(), [], [], 0
+    ends = code_ends(lines)
+    while i < len(lines):
+        if not fence(lines[i]):
+            run.append(lines[i])
+            i += 1
+            continue
+        if run:
+            out.append(_block("\n".join(run)))
+            run = []
+        end, indent = ends.get(i, len(lines)), len(lines[i]) - len(lines[i].lstrip())
+        code = [re.sub(rf"^\s{{0,{indent}}}", "", ln) for ln in lines[i + 1:end]]
+        out.append("<pre><code>" + html.escape("\n".join(code), quote=False) + "</code></pre>")
+        i = end + 1
+    if any(ln.strip() for ln in run):
+        out.append(_block("\n".join(run)))
+    return "\n".join(out)
+
+
 def _block(text: str) -> str:
     lines = text.strip().splitlines()
     if len(lines) >= 2 and lines[0].lstrip().startswith("|") and _TABLE_SEP.match(lines[1]):
@@ -78,7 +129,8 @@ def _block(text: str) -> str:
     if lines and all(re.match(r"\s*[-*] ", l) for l in lines):
         return "<ul>" + "".join(f"<li>{_inline(_UL_MARK.sub('', l))}</li>" for l in lines) + "</ul>"
     if lines and all(re.match(r"\s*\d+[.)] ", l) for l in lines):
-        return "<ol>" + "".join(f"<li>{_inline(_OL_MARK.sub('', l))}</li>" for l in lines) + "</ol>"
+        first = int(re.match(r"\s*(\d+)", lines[0]).group(1))      # a list that goes on after a code block
+        return (f'<ol start="{first}">' if first != 1 else "<ol>") + "".join(f"<li>{_inline(_OL_MARK.sub('', l))}</li>" for l in lines) + "</ol>"
     if lines and all(l.startswith(">") for l in lines):
         return "<blockquote>" + _inline(" ".join(l.lstrip("> ") for l in lines)) + "</blockquote>"
     return "<p>" + "<br>".join(_inline(l) for l in lines) + "</p>"
@@ -98,7 +150,7 @@ def render_page(doc_text: str, doc_name: str, step: str, show_ids: bool = False,
     a link to the document's own page, in the header line."""
     d = Document.parse(doc_text)
     out, title = [], doc_name
-    for e in d.elements:
+    for e in _join_code(d.elements):
         tag = f'<span class="id">{html.escape(e.id)}</span>' if show_ids and e.id else ""
         if e.kind == "title":
             title = e.text
@@ -113,7 +165,7 @@ def render_page(doc_text: str, doc_name: str, step: str, show_ids: bool = False,
             cap = f"<figcaption>{tag}{_inline(im.caption)}</figcaption>" if im.caption else ""
             out.append(f"<figure>{body}{cap}</figure>")
         elif e.text.strip():
-            out.append(_block(e.text))
+            out.append(_text(e.text))
     link = f' · <a href="{html.escape(back)}">Back to the document</a>' if back else ""
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width, initial-scale=1">'

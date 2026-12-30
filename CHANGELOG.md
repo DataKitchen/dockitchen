@@ -6,6 +6,14 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 - Fixed: while a job wrote new versions of a document, the canvas's open panel could close and stay closed after the
   job finished. The open box now stays until the new version's box is drawn, and the canvas then opens it.
+- Fixed: the Read tab and `current.html` showed a code block as plain text with its ``` marks. It is now a code block,
+  also when it has blank lines, holds another code block, or sits in a list.
+- Fixed: saving a document split a code block at its blank lines. A `# comment` after a blank line became a title, got a
+  blank line below it, and could leave a marker such as `<!-- t2 -->` in the code. In the output of a new step a code
+  block is now one paragraph with one id. Documents and steps made before stay as they were, so nothing goes out of
+  date; the Read tab and the canvas no longer show the markers in their code blocks.
+- Fixed: the canvas could offer text editing on a paragraph with a code block right below its text, and saving that
+  edit could damage the code. Such a paragraph now takes comments only.
 - Fixed: publishing now refuses a draft that still holds a `[fact needed: ...]` note, the wording the starter pack's
   voice and answer page ask for. Any bracketed note of one to four words and "needed:" counts as an open slot, such
   as `[number needed: ...]` or `[customer quote needed: ...]`. Before, only `[story needed: ...]` and a few fixed
