@@ -37,10 +37,14 @@ jobs:
       - run: uv sync --locked
       - name: Install the Playwright browser
         run: uv run playwright install --with-deps chromium
+      # The two "writes nothing" checks fail under coverage by design: coverage writes its own .coverage.* files from
+      # every child process. The normal CI job runs them.
       - name: pytest with coverage
         run: >-
           uv run pytest -n auto -q -p no:cacheprovider --timeout=300 -rfE
           --cov=dockitchen --cov-branch --cov-report=term --cov-report=xml:coverage.xml
+          --deselect "tests/test_audit.py::test_audit_writes_nothing"
+          --deselect tests/test_security_claims.py::test_no_writes_outside
         timeout-minutes: 75
       - name: Totals in the job summary
         if: always() && hashFiles('coverage.xml') != ''

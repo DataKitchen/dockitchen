@@ -2,7 +2,7 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
-## Unreleased
+## 0.7.3 (2026-12-30)
 
 - Added: CodeQL scans the Python and the web app's JavaScript on each pull request, each push to `main` and once a
   week (`.github/workflows/codeql.yml`); results go to the repository's code scanning.
