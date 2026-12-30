@@ -3,6 +3,10 @@
 Markers are HTML comments on the line above an element:
   <!-- t -->  <!-- h:intro -->  <!-- p:p3 -->  <!-- img:hero [placeholder] -->
 Paragraph ids drop the "p:" prefix (marker p:p3 is element id p3).
+
+Elements are split at blank lines, except inside a code block: a ``` or ~~~ block is part of one paragraph, blank lines
+and `# comments` included. A block saved by 0.7.3 or earlier was split there too, each part under its own marker; it is read
+the way it was saved, so the document's text, hashes and ids stay as they were.
 """
 from __future__ import annotations
 
@@ -15,6 +19,9 @@ MARKER_RE = re.compile(r"^<!--\s*(t|h:\S+|p:\S+|img:\S+|p\d+)(\s+placeholder)?\s
 IMG_RE = re.compile(r"^!\[(.*)\]\((.*)\)$")
 CAPTION_RE = re.compile(r"^\*Caption:\s?(.*)\*$")
 HEAD_RE = re.compile(r"^(#{1,3}) (.*)$")
+FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})\s*([^`]*)$")       # a code block's first or last line: the mark, its language
+# a marker line as `render` writes it; `t2` (a second title's id) is one here only, never above an element
+_IN_CODE_MARKER_RE = re.compile(r"^<!--\s*(t\d*|h:\S+|p:\S+|img:\S+|p\d+)(\s+placeholder)?\s*-->$")
 
 
 @dataclass
@@ -77,21 +84,50 @@ def _block_for(lines: list[str], marker: Optional[re.Match]) -> Element:
     return Element(eid, "paragraph", None, "\n".join(lines))
 
 
+def _code_end(lines: list[str], i: int) -> Optional[int]:
+    """The line that closes the code block lines[i] opens, or None: lines[i] opens none, or nothing closes it (then
+    blank lines split it as they do prose, so it never takes in the rest of the document). A block with a language
+    inside one of the same mark is counted, so the outer block ends at its own last line."""
+    m = FENCE_RE.match(lines[i])
+    if not m:
+        return None
+    mark, depth = m.group(1), 1
+    for j in range(i + 1, len(lines)):
+        f = FENCE_RE.match(lines[j])
+        if f and f.group(1)[0] == mark[0] and len(f.group(1)) >= len(mark):
+            depth += 1 if f.group(2).strip() else -1
+            if not depth:
+                return j
+    return None
+
+
+def _saved_split(lines: list[str]) -> bool:
+    """Whether a code block was saved in parts: a marker with a blank line above it."""
+    return any(not a.strip() and _IN_CODE_MARKER_RE.match(b.strip()) for a, b in zip(lines, lines[1:]))
+
+
 @dataclass
 class Document:
     elements: list[Element] = field(default_factory=list)
 
     @classmethod
-    def parse(cls, text: str) -> "Document":
+    def parse(cls, text: str, whole_code: bool = True) -> "Document":
+        """`whole_code=False`: split code blocks at their blank lines too, as 0.7.3 did (the output of a step made
+        then, so its replay gives the same ids)."""
         blocks: list[list[str]] = []
         cur: list[str] = []
-        for line in text.split("\n"):
-            if line.strip() == "":
-                if cur:
-                    blocks.append(cur)
-                    cur = []
-            else:
-                cur.append(line)
+        src, k = text.split("\n"), 0
+        while k < len(src):
+            end = _code_end(src, k) if whole_code else None
+            if end is not None and not _saved_split(src[k:end + 1]):
+                cur += src[k:end + 1]
+                k = end
+            elif src[k].strip():
+                cur.append(src[k])
+            elif cur:
+                blocks.append(cur)
+                cur = []
+            k += 1
         if cur:
             blocks.append(cur)
         elements: list[Element] = []
