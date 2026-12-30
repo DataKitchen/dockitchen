@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 
 from .browser import open_app
-from .compare import set_viewport
+from .compare import resized
 from .test_first_page import laptop_server, open_laptop
 
 
@@ -58,8 +58,7 @@ def test_the_name_never_squeezes_the_theme_button(page, proc, width):
     """The name gives way first on a narrow window: the theme button keeps its 34px square, everything stays on screen."""
     open_app(page, proc, "/documents")
     page.wait_for_selector("#acctbtn:not([hidden])")
-    set_viewport(page, width)
-    page.wait_for_timeout(100)
+    resized(page, width)               # the resize event itself, not a fixed pause (0.7.3: 100 ms was not always enough)
     theme, acct = page.locator("#c-theme").bounding_box(), page.locator("#acctbtn").bounding_box()
     assert theme["width"] == 34 and theme["height"] == 34
     assert acct["x"] >= theme["x"] + theme["width"] and acct["x"] + acct["width"] <= width

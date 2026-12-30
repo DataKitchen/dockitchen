@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from .browser import app_server, open_app
+from .browser import app_server, open_app, wait_for_async
 from .http import preview_get
 from .test_actions_page import confirm, settled, start_job, wait_done
 from .test_doc_page import canvas
@@ -238,8 +238,8 @@ def _flow(page, proc, ws: Path, env: dict, short: str) -> None:
     c = confirm(f)
     assert c["title"] == "Pick the Shorter cut version?", c
     f.click("#c-cfgo")
-    page.wait_for_function("(n) => DK.api('/api/docs/' + %s).then((s) => s.versions.some((v) => v.picked && v.name === n))"
-                           % json.dumps(doc), arg=short_cut["name"], timeout=30000)
+    wait_for_async(page, "(n) => DK.api('/api/docs/' + %s).then((s) => s.versions.some((v) => v.picked && v.name === n))"
+                   % json.dumps(doc), arg=short_cut["name"])
     canvas(page).wait_for_selector(f'.lanebtn[data-lane="{short_cut["name"]}"]:has-text("Picked")', state="attached")
 
     # 5. Publish to the website from the Publish box; the page shows on the app's site port
