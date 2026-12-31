@@ -9,7 +9,7 @@
 
 & {
 
-$DockitchenVersion = "0.8.0"
+$DockitchenVersion = "0.8.1"
 
 # Git for Windows v2.56.1.windows.2 (2026-11-30), checked against its release page on 2026-12-21.
 $MinGitVersion = "2.56.1"

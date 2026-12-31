@@ -2,7 +2,7 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
-## Unreleased
+## 0.8.1 (2026-12-31)
 
 - Fixed: after an upgrade, the first step on any document rewrote the canvas pages of every document, and then each
   edit to another document stopped with "... are not committed". It happened in a workspace with `git: {sync: auto}`
