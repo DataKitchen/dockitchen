@@ -9,7 +9,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 
 SERVER_PINS = [
-    "fastapi==0.135.1",
+    "fastapi==0.163.2",
     "uvicorn==0.41.0",
     "authlib~=1.9.5",
     "bcrypt==5.0.0",

@@ -4,6 +4,11 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## Unreleased
 
+- Security: updated the packages Snyk flagged that have a fixed release: FastAPI (0.163.2), Starlette, python-multipart,
+  PyYAML, httpx2 and LiteLLM (an optional extra). Among them is a Starlette fix for crafted form requests that can tie
+  up a server.
+- Changed: SECURITY.md says that Snyk checks the dependencies too, and lists the package issues that stay open and why.
+- Security: the server turns off the telemetry support that newer FastAPI versions have.
 - Added: the "Connect an AI model" screen links to the demo and to the docs, for someone who has no key yet.
 - Docs: "Start from the example" says how to open the example workspace on your own computer with no AI key, and the
   README and the install page link to it. Its steps now approve the example's check script before

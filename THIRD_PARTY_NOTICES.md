@@ -16,7 +16,7 @@ DocKitchen is licensed under Apache-2.0 (see LICENSE and NOTICE). It runs with t
 | cffi | 2.1.1 | MIT-0 | https://github.com/python-cffi/cffi |
 | click | 8.5.1 | BSD-3-Clause | https://github.com/pallets/click/ |
 | cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause | https://github.com/pyca/cryptography |
-| fastapi | 0.135.1 | MIT | https://github.com/fastapi/fastapi |
+| fastapi | 0.163.2 | MIT | https://github.com/fastapi/fastapi |
 | fasteners | 0.20 | Apache-2.0 | https://github.com/harlowja/fasteners |
 | greenlet | 3.5.6 | MIT AND PSF-2.0 | https://greenlet.readthedocs.io |
 | h11 | 0.16.0 | MIT | https://github.com/python-hyper/h11 |
@@ -28,6 +28,7 @@ DocKitchen is licensed under Apache-2.0 (see LICENSE and NOTICE). It runs with t
 | jsonschema | 4.26.0 | MIT | https://github.com/python-jsonschema/jsonschema |
 | jsonschema-specifications | 2025.9.1 | MIT | https://github.com/python-jsonschema/jsonschema-specifications |
 | mcp | 1.30.0 | MIT | https://modelcontextprotocol.io |
+| opentelemetry-api | 1.46.1 | Apache-2.0 | https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-api |
 | pillow | 13.0.0 | MIT-CMU | https://python-pillow.org |
 | pixeltable-pgserver | 0.6.0 | Apache-2.0 | https://pixeltable.com/ |
 | platformdirs | 4.16.0 | MIT | https://github.com/tox-dev/platformdirs |
@@ -39,14 +40,14 @@ DocKitchen is licensed under Apache-2.0 (see LICENSE and NOTICE). It runs with t
 | pydantic-settings | 2.16.4 | MIT | https://github.com/pydantic/pydantic-settings |
 | pyjwt | 2.15.1 | MIT | https://github.com/jpadilla/pyjwt |
 | python-dotenv | 1.2.4 | BSD-3-Clause | https://github.com/theskumar/python-dotenv |
-| python-multipart | 0.0.34 | Apache-2.0 | https://github.com/Kludex/python-multipart |
+| python-multipart | 0.0.37 | Apache-2.0 | https://github.com/Kludex/python-multipart |
 | pywin32 | 312 | PSF-2.0 | https://github.com/mhammond/pywin32 |
-| pyyaml | 6.0.4 | MIT | https://github.com/yaml/pyyaml |
+| pyyaml | 6.0.5 | MIT | https://github.com/yaml/pyyaml |
 | referencing | 0.37.0 | MIT | https://github.com/python-jsonschema/referencing |
 | rpds-py | 2026.9.1 | MIT | https://github.com/crate-py/rpds |
 | sqlalchemy | 2.0.48 | MIT | https://www.sqlalchemy.org |
 | sse-starlette | 3.7.1 | BSD-3-Clause | https://github.com/sysid/sse-starlette |
-| starlette | 1.10.0 | BSD-3-Clause | https://github.com/Kludex/starlette |
+| starlette | 1.11.2 | BSD-3-Clause | https://github.com/Kludex/starlette |
 | typing-extensions | 4.16.0 | PSF-2.0 | https://github.com/python/typing_extensions |
 | typing-inspection | 0.4.5 | MIT | https://github.com/pydantic/typing-inspection |
 | uvicorn | 0.41.0 | BSD-3-Clause | https://uvicorn.dev/ |
@@ -59,11 +60,10 @@ Installed only with `dockitchen[anthropic]` (or `[all]`).
 | --- | --- | --- | --- |
 | anthropic | 2.20.0 | Apache-2.0 | https://github.com/anthropics/anthropic-sdk-python |
 | docstring-parser | 0.18.0 | MIT | https://github.com/rr-/docstring_parser |
-| httpcore2 | 2.18.1 | BSD-3-Clause | https://github.com/pydantic/httpx2 |
-| httpx2 | 2.18.1 | BSD-3-Clause | https://github.com/pydantic/httpx2 |
+| httpcore2 | 2.18.4 | BSD-3-Clause | https://github.com/pydantic/httpx2 |
+| httpx2 | 2.18.4 | BSD-3-Clause AND MIT | https://github.com/pydantic/httpx2 |
 | httpx2-jsfetch | 1.0 | BSD-3-Clause | https://pypi.org/project/httpx2-jsfetch/ |
 | jiter | 0.19.0 | MIT | https://github.com/pydantic/jiter/ |
-| opentelemetry-api | 1.46.1 | Apache-2.0 | https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-api |
 | sniffio | 1.3.1 | MIT OR Apache-2.0 | https://github.com/python-trio/sniffio |
 | truststore | 0.10.5 | MIT | https://github.com/sethmlarson/truststore |
 
@@ -96,6 +96,7 @@ Installed only with `dockitchen[litellm]` (or `[all]`).
 | aiosignal | 1.4.0 | Apache 2.0 | https://github.com/aio-libs/aiosignal |
 | boto3 | 1.44.23 | Apache-2.0 | https://github.com/boto/boto3 |
 | botocore | 1.44.23 | Apache-2.0 | https://github.com/boto/botocore |
+| cachetools | 7.3.6 | MIT | https://github.com/tkem/cachetools/ |
 | charset-normalizer | 3.5.3 | MIT | https://github.com/jawah/charset_normalizer |
 | colorama | 0.4.6 | BSD-3-Clause | https://github.com/tartley/colorama |
 | fastuuid | 0.14.0 | BSD | https://github.com/thedrow/fastuuid/ |
@@ -103,15 +104,15 @@ Installed only with `dockitchen[litellm]` (or `[all]`).
 | frozenlist | 1.8.0 | Apache-2.0 | https://github.com/aio-libs/frozenlist |
 | fsspec | 2026.9.0 | BSD-3-Clause | https://github.com/fsspec/filesystem_spec |
 | hf-xet | 1.8.2 | Apache-2.0 | https://github.com/huggingface/xet-core |
-| httpcore2 | 2.18.1 | BSD-3-Clause | https://github.com/pydantic/httpx2 |
-| httpx2 | 2.18.1 | BSD-3-Clause | https://github.com/pydantic/httpx2 |
+| httpcore2 | 2.18.4 | BSD-3-Clause | https://github.com/pydantic/httpx2 |
+| httpx2 | 2.18.4 | BSD-3-Clause AND MIT | https://github.com/pydantic/httpx2 |
 | httpx2-jsfetch | 1.0 | BSD-3-Clause | https://pypi.org/project/httpx2-jsfetch/ |
 | huggingface-hub | 2.7.0 | Apache-2.0 | https://github.com/huggingface/huggingface_hub |
 | importlib-metadata | 8.9.0 | Apache-2.0 | https://github.com/python/importlib_metadata |
 | jinja2 | 3.1.6 | BSD | https://github.com/pallets/jinja/ |
 | jiter | 0.19.0 | MIT | https://github.com/pydantic/jiter/ |
 | jmespath | 1.1.0 | MIT | https://github.com/jmespath/jmespath.py |
-| litellm | 1.113.2 | MIT | https://litellm.ai |
+| litellm | 1.116.0 | MIT | https://litellm.ai |
 | markupsafe | 3.0.4 | BSD-3-Clause | https://github.com/pallets/markupsafe/ |
 | multidict | 7.2.1 | Apache-2.0 | https://github.com/aio-libs/multidict |
 | openai | 3.67.0 | Apache-2.0 | https://github.com/openai/openai-python |
