@@ -10,6 +10,11 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   commands that start the server. It never changes a server that is set up. Every question has a flag, for scripts.
 - Added: `dockitchen serve --env-file FILE` and `dockitchen serve service install --env-file FILE` read the server's
   secrets from a file. On macOS the service had no way to read one.
+- Security: updated the packages Snyk flagged that have a fixed release: FastAPI (0.163.2), Starlette, python-multipart,
+  PyYAML, httpx2 and LiteLLM (an optional extra). Among them is a Starlette fix for crafted form requests that can tie
+  up a server.
+- Changed: SECURITY.md says that Snyk checks the dependencies too, and lists the package issues that stay open and why.
+- Security: the server turns off the telemetry support that newer FastAPI versions have.
 
 ## 0.7.4 (2026-12-30)
 

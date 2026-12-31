@@ -316,3 +316,11 @@ def test_static_files_stay_inside_the_folder(app):
 def test_absolute_form_request_target_refused(app):
     r = request(app.port, "GET", "http://evil.example/api/workspace", cookie(app))
     assert r.status in (400, 421)
+
+
+def test_fastapi_telemetry_is_off_whatever_the_environment_says(served, monkeypatch):
+    """FastAPI (0.163) can export requests and errors over OTLP when these are set. SECURITY.md promises no telemetry."""
+    monkeypatch.setenv("FASTAPI_OTEL_AUTO_CONFIGURE", "true")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:9")
+    config = served()["app"]._telemetry
+    assert not any(config[k] for k in ("tracing", "metrics", "logs", "operation_spans", "auto_configure"))
