@@ -2,9 +2,11 @@
 say what uv.lock says, or the scanners check the wrong versions."""
 import importlib.util
 import shutil
+import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 REQS = ROOT / "requirements.txt"
@@ -18,10 +20,10 @@ def _script():
 
 
 def test_it_says_it_is_generated_and_how_to_regenerate():
-    head = REQS.read_text(encoding="utf-8").splitlines()[:3]
+    head = REQS.read_text(encoding="utf-8").splitlines()[:4]
     assert all(ln.startswith("#") for ln in head)
     assert "GENERATED from uv.lock" in head[0] and "scanners only" in head[0]
-    assert "uv run python scripts/export_requirements.py" in head[2]
+    assert "uv run python scripts/export_requirements.py" in head[3]
 
 
 def test_every_line_is_a_pinned_requirement():
@@ -38,3 +40,10 @@ def test_it_matches_uv_lock():
     mod = _script()
     assert REQS.read_text(encoding="utf-8") == mod.render(), (
         f"requirements.txt is out of date with uv.lock: run `{mod.COMMAND}` and commit the result")
+
+
+def test_snyk_uses_the_lowest_python_we_support():
+    """Snyk resolves requirements.txt with this version; an older one cannot install the pinned packages."""
+    snyk = yaml.safe_load((ROOT / ".snyk").read_text(encoding="utf-8"))
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert project["requires-python"] == ">=" + snyk["language-settings"]["python"]

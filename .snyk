@@ -1,0 +1,6 @@
+# Settings for Snyk Open Source, which reads requirements.txt (exported from uv.lock, see scripts/export_requirements.py).
+# Without a version here Snyk may use Python 3.7, and the pinned packages need 3.11 or later. Keep this at the lowest
+# version pyproject.toml's requires-python allows; tests/test_requirements_txt.py checks it.
+version: v1.25.0
+language-settings:
+  python: '3.11'

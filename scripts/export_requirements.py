@@ -24,6 +24,7 @@ EXPORT = ["export", "--frozen", "--no-dev", "--all-extras", "--no-hashes", "--no
 HEADER = f"""\
 # GENERATED from uv.lock for dependency scanners only (Snyk, Dependabot, OSV cannot read uv.lock).
 # Do not install from it and do not edit it: install DocKitchen with uv (docs/how-to/install-on-your-laptop.md).
+# Snyk resolves it with the Python version set in .snyk.
 # After any change to uv.lock, regenerate it with: {COMMAND}
 """
 
