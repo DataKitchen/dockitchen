@@ -3,7 +3,7 @@
 A DocKitchen server is where a team works: people sign in to its web app, and Claude Code reaches its MCP. These pages
 are for the admin who installs and runs one on a Linux or macOS host.
 
-1. [Install a server](install.md): the package, the instance's files and configuration, the service unit, nginx with
+1. [Install a server](install.md): `dockitchen serve setup`, or by hand the package, the instance's files and configuration, the service unit, nginx with
    TLS, and two instances on one host.
 2. [Sign-in](sign-in.md): Google sign-in, passwords with authenticator codes, and requests to join.
 3. [People and roles](people.md): approving people, admins, disabling and deleting, resets, personal access tokens,

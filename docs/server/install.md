@@ -3,6 +3,11 @@
 This page sets up a DocKitchen server for a team on one Linux or macOS host: the package, the instance's files, its
 configuration, a service unit and nginx with TLS in front. It ends with a second instance on the same host.
 
+The short way, since 0.8, is one command that asks a few questions and writes every file: do
+[What the host needs](#what-the-host-needs) and [Make the service account](#make-the-service-account), then
+[Set it up with one command](#set-it-up-with-one-command). The sections after it do the same by hand, and list every
+setting.
+
 The examples use the instance name `team`, the host name `dockitchen.example.com`, the service account `dockitchen`
 and the folder `/opt/dockitchen`. Use your own.
 
@@ -46,6 +51,60 @@ You cannot push commits for '<email>'. You can only push commits if the committe
 Use the email of the account that owns the key (or the deploy key's bot user), or turn the rule off for this repo. A
 refused push leaves the commit on the server; add `git_sync_failed` to a [notification](notifications.md) rule so an
 admin hears about it. The server pushes the waiting commits again before its next change.
+
+With `serve setup` (the next section) you need only the `useradd` line: it makes the key and sets the commit identity.
+
+## Set it up with one command
+
+Install DocKitchen as the service account, then run setup as that account, in a folder it owns:
+
+```sh
+sudo install -d -o dockitchen -g dockitchen -m 0700 /opt/dockitchen/team
+sudo -u dockitchen -H uv tool install "dockitchen[anthropic,litellm]"
+sudo -u dockitchen -H /opt/dockitchen/home/.local/bin/dockitchen serve setup --dir /opt/dockitchen/team
+```
+
+It asks for:
+
+- the web address people will open;
+- the first admin's email, name and password;
+- the Git repo for the documents. For an SSH address it makes a deploy key, shows you the public half to add to the
+  repo with write access, and checks that it can read and push. An empty repo gets the starter kit; a repo that already
+  is a DocKitchen workspace is cloned as it is. Press Enter to start without one;
+- the AI provider and its key, which it tries once before it keeps it. For a Claude subscription, make a token with
+  `claude setup-token`;
+- your Google Workspace domain, if people should sign in with Google (see [Sign-in](sign-in.md#google-sign-in)).
+
+Then it writes these files in the folder and makes the admin:
+
+| File | What it is |
+| --- | --- |
+| `config.yaml` | The configuration. [Write the configuration](#write-the-configuration) lists every key you can add. |
+| `server.env` | The secrets, readable by the account alone. Where these pages say `/etc/dockitchen/team.env`, use this file. |
+| `deploy_key`, `known_hosts` | The server's SSH key for the documents' repo, and the git host's key. |
+| `nginx.conf` | The proxy, with your host name and port in it. |
+| `workspace/`, `state/` | The documents, and the database with the signing keys. |
+
+It starts nothing and never needs root. It ends with the commands that are left: install and start the service, get a
+certificate, and copy `nginx.conf` into place. Run them, open the address and sign in.
+
+If it stops half way, run it again: it goes on with what is there. Once `config.yaml` exists it refuses, so it never
+changes a server that is set up.
+
+To run it from a script, give every answer as a flag, the password on stdin and the key in the environment:
+
+```sh
+export ANTHROPIC_API_KEY=<the key>
+dockitchen serve setup --dir /opt/dockitchen/team --url https://dockitchen.example.com \
+  --admin-email ana@example.com --repo git@git.example.com:acme/content.git \
+  --provider anthropic --password-stdin < password.txt
+```
+
+With an SSH repo the first run makes the deploy key, prints it and stops. Add it to the repo and run the same command
+again. `dockitchen serve setup --help` lists the flags.
+
+For other commands on the host, such as `admin add`, give both files:
+`dockitchen serve --env-file /opt/dockitchen/team/server.env --config /opt/dockitchen/team/config.yaml admin add ...`.
 
 ## Install the package
 
@@ -110,7 +169,7 @@ What goes in it is listed on the pages for each part: the model credential ([Mod
 
 ## Write the configuration
 
-There is no command that writes it: create `config.yaml` by hand. This one runs behind nginx on the same host:
+[`serve setup`](#set-it-up-with-one-command) writes this file. By hand, this one runs behind nginx on the same host:
 
 ```yaml
 instance: team
@@ -294,8 +353,9 @@ curl -s http://127.0.0.1:8080/api/version            # {"version":"0.7.4","insta
 
 On macOS, run `dockitchen serve service install --config <file>` as the account itself. It writes
 `~/Library/LaunchAgents/io.dockitchen.dockitchen-team.plist` and prints the `launchctl bootstrap` line; the log goes to
-`<state_dir>/serve.log`. The launchd unit does not read an env file, so put the variables in the plist's
-`EnvironmentVariables` or run the server another way.
+`<state_dir>/serve.log`. launchd reads no env file, so add `--env-file <file>` to the install command: the server then
+reads the secrets from it at each start, and none is in the plist. On Linux, `--env-file` replaces
+`/etc/dockitchen/<instance>.env`.
 
 ## Put nginx in front
 

@@ -121,8 +121,9 @@ def env_file(instance: str) -> Path:
     return ENV_DIR / f"{instance}.env"
 
 
-def _exec_args(venv: Path, config: Path) -> list[str]:
-    return [str(venv / "bin" / "dockitchen"), "serve", "--config", str(config)]
+def _exec_args(venv: Path, config: Path, env: Path | None = None) -> list[str]:
+    return [str(venv / "bin" / "dockitchen"), "serve", *(["--env-file", str(env)] if env else []),
+            "--config", str(config)]
 
 
 def _under_home(*paths: Path) -> bool:
@@ -130,21 +131,23 @@ def _under_home(*paths: Path) -> bool:
 
 
 def render_systemd(cfg: config_mod.ServerConfig, venv: Path, config: Path, *, account: str | None = None,
-                   home: Path | None = None) -> str:
-    """The unit's text. `account` makes it a system unit run as that user (hardened, secrets from the env file);
+                   home: Path | None = None, env: Path | None = None) -> str:
+    """The unit's text. `env` is the secrets file (`--env-file`), else a system unit reads `env_file(instance)`. `account` makes it a system unit run as that user (hardened, secrets from the env file);
     without it, a per-user unit. `home` is the account's home (its passwd entry): it is writable, whole, because the
     workers write ~/.claude, ~/.config, ~/.cache, ~/.local and ~/.claude.json (which Claude Code replaces by rename,
     so a bind of the file alone would not do)."""
     if account and home is None:
         import pwd          # POSIX only; a service is installed on Linux
         home = Path(pwd.getpwnam(account).pw_dir)
-    for p in (venv, config, cfg.state_dir, cfg.workspace, *([cfg.publish.site_repo] if cfg.publish.site_repo else [])):
+    for p in (venv, config, cfg.state_dir, cfg.workspace, *([env] if env else []), *([cfg.publish.site_repo] if cfg.publish.site_repo else [])):
         if re.search(r"\s", str(p)):
             raise ServiceError(f"{p}: a path with a space cannot go in a systemd unit; use another path")
     lines = ["[Unit]", f"Description=DocKitchen server ({cfg.instance})",
              "After=network-online.target", "Wants=network-online.target", "", "[Service]", "Type=simple"]
     if account:
-        lines += [f"User={account}", f"EnvironmentFile={env_file(cfg.instance)}"]
+        lines += [f"User={account}", f"EnvironmentFile={env or env_file(cfg.instance)}"]
+    elif env:
+        lines += [f"EnvironmentFile={env}"]
     lines += [f"ExecStart={shlex.join(_exec_args(venv, config))}",
               "Restart=on-failure", "RestartSec=5",
               # SIGTERM to serve alone: it stops its executor, waits for its running jobs (then stops them), and
@@ -169,8 +172,9 @@ def render_systemd(cfg: config_mod.ServerConfig, venv: Path, config: Path, *, ac
     return "\n".join(lines)
 
 
-def render_launchd(cfg: config_mod.ServerConfig, venv: Path, config: Path) -> bytes:
-    plist = {"Label": f"{LABEL_PREFIX}{cfg.instance}", "ProgramArguments": _exec_args(venv, config),
+def render_launchd(cfg: config_mod.ServerConfig, venv: Path, config: Path, env: Path | None = None) -> bytes:
+    """The plist. launchd reads no env file, so serve reads `env` itself (`--env-file`): no secret goes in the plist."""
+    plist = {"Label": f"{LABEL_PREFIX}{cfg.instance}", "ProgramArguments": _exec_args(venv, config, env),
              "RunAtLoad": True,
              "KeepAlive": {"SuccessfulExit": False},            # restart after a crash, not after a clean stop
              "ThrottleInterval": 5,
@@ -274,7 +278,7 @@ def _refuse_home(home: str, account: str) -> None:
 
 
 def install(config: Path, venv: Path | None = None, *, system: bool = False, account: str | None = None,
-            kind: str | None = None) -> tuple[Path, list[str]]:
+            kind: str | None = None, env: Path | None = None) -> tuple[Path, list[str]]:
     """Write the instance's unit. Returns (the unit file, the commands to run next). ServiceError on a refusal;
     nothing is written then."""
     kind = kind or _kind()
@@ -297,6 +301,9 @@ def install(config: Path, venv: Path | None = None, *, system: bool = False, acc
     config = Path(config).expanduser().resolve()
     if not config.is_file():
         raise ServiceError(f"{config}: no such configuration file")
+    env = Path(env).expanduser().resolve() if env else None
+    if env is not None and not env.is_file():
+        raise ServiceError(f"{env}: no such file (--env-file)")
     venv = Path(venv).expanduser().resolve() if venv else Path(sys.prefix).resolve()
     if not (venv / "bin" / "dockitchen").exists():
         raise ServiceError(f"{venv / 'bin' / 'dockitchen'} does not exist: pass --venv <the virtualenv dockitchen is in>")
@@ -315,9 +322,10 @@ def install(config: Path, venv: Path | None = None, *, system: bool = False, acc
     d = unit_dir(system)
     path = d / unit_name(cfg.instance, kind)
     if kind == "launchd":
-        body: bytes = render_launchd(cfg, venv, config)
+        body: bytes = render_launchd(cfg, venv, config, env)
     else:
-        body = render_systemd(cfg, venv, config, account=account, home=Path(entry.pw_dir) if entry else None).encode()
+        body = render_systemd(cfg, venv, config, account=account, home=Path(entry.pw_dir) if entry else None,
+                              env=env).encode()
     d.mkdir(parents=True, exist_ok=True)
     created: list[Path] = []
     if system:      # ReadWritePaths fails the unit (226/NAMESPACE) on a missing path: make them, owned by the account
@@ -334,7 +342,7 @@ def install(config: Path, venv: Path | None = None, *, system: bool = False, acc
     elif system:
         nxt = [f"# created, owned by {account}: {p}" for p in created]
         nxt += _site_repo_owner_note(cfg, account, entry.pw_uid)
-        if not env_file(cfg.instance).exists():
+        if env is None and not env_file(cfg.instance).exists():
             nxt += [f"install -d -m 0750 -o root -g {account} {ENV_DIR}",
                     f"install -m 0640 -o root -g {account} /dev/null {env_file(cfg.instance)}   "
                     "# then put this instance's secrets in it, one KEY=value per line"]
@@ -349,16 +357,21 @@ def add_parser(sub) -> None:
     inst = svc.add_subparsers(dest="service_command", required=True, metavar="install").add_parser(
         "install", help="write the instance's service unit (launchd, systemd --user, or --system)")
     inst.add_argument("--config", metavar="FILE", required=True, help="the instance's YAML configuration")
+    inst.add_argument("--env-file", metavar="FILE", dest="unit_env_file",
+                      help="the instance's secrets file (default, with --system: /etc/dockitchen/<instance>.env)")
     inst.add_argument("--venv", metavar="DIR", help="the virtualenv dockitchen is installed in (default: this one)")
     inst.add_argument("--system", action="store_true", help="a system unit in /etc/systemd/system (needs root)")
     inst.add_argument("--user", metavar="ACCOUNT", dest="account", help="with --system: the account it runs as")
 
 
 def main(args) -> int:
+    env = Path(args.unit_env_file) if args.unit_env_file else None
     try:
+        if env is not None:         # the configuration is checked with the secrets the server will have
+            os.environ.update(config_mod.read_env_file(env))
         path, nxt = install(Path(args.config), Path(args.venv) if args.venv else None, system=args.system,
-                            account=args.account)
-    except ServiceError as e:
+                            account=args.account, env=env)
+    except (ServiceError, OSError, ValueError) as e:
         print(f"dockitchen serve: {e}", file=sys.stderr)
         return 2
     print(f"wrote {path}")

@@ -2,6 +2,15 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## Unreleased
+
+- Added: `dockitchen serve setup` sets up a team server in one command. It asks for the web address, the first admin,
+  the documents' Git repo, the AI provider and Google sign-in, and checks each answer. Then it makes a deploy key,
+  writes `config.yaml`, a private `server.env` and a filled-in `nginx.conf`, makes the first admin, and prints the
+  commands that start the server. It never changes a server that is set up. Every question has a flag, for scripts.
+- Added: `dockitchen serve --env-file FILE` and `dockitchen serve service install --env-file FILE` read the server's
+  secrets from a file. On macOS the service had no way to read one.
+
 ## 0.7.4 (2026-12-30)
 
 - Fixed: while a job wrote new versions of a document, the canvas's open panel could close and stay closed after the

@@ -426,6 +426,29 @@ def _notify(raw: Any, src: str, allow_entries: tuple[str, ...] | None = None) ->
     return tuple(dict(n) for n in (raw or ()))
 
 
+def read_env_file(path: Path) -> dict[str, str]:
+    """`serve --env-file`: one KEY=value per line, blank lines and `#` lines skipped, one pair of quotes around a value
+    taken off, as systemd's EnvironmentFile= reads the same file. ValueError names a bad line by number, never its text."""
+    path = Path(path).expanduser()
+    out: dict[str, str] = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except UnicodeDecodeError:
+        raise ValueError(f"{path}: not a text file") from None
+    for n, line in enumerate(lines, 1):
+        line = line.strip()
+        if not line or line[0] in "#;":
+            continue
+        key, eq, value = line.partition("=")
+        value = value.strip()
+        if not eq or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key.strip()) or "\x00" in value:
+            raise ValueError(f"{path}, line {n}: expected KEY=value")
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        out[key.strip()] = value
+    return out
+
+
 def google_client(environ: Mapping[str, str] = os.environ) -> tuple[str, str] | None:
     """(client id, client secret) from DOCKITCHEN_GOOGLE_CLIENT_ID and DOCKITCHEN_GOOGLE_CLIENT_SECRET, or None when
     either is unset or empty. Never read from the config file."""
