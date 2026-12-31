@@ -1226,7 +1226,7 @@ def build_canvas(docname: str) -> Path:
     text = json.dumps(data)
     media = set(re.findall(r"!\[[^\]]*\]\(([^)\s]+)\)", text))
     media |= set(re.findall(r'<(?:video|img)\b[^>]*?\bsrc=\\"([^"\\]+)\\"', text))   # HTML videos and images (quotes escaped in JSON)
-    for m in media:
+    for m in sorted(media):         # the same file from the same document, so a rebuild leaves nothing to commit
         f = (root / m).resolve()
         if root in f.parents and f.exists() and not re.match(r"[a-z]+:", m): files[m] = rel(f)
     (out / "files.json").write_text(json.dumps(files, indent=1))

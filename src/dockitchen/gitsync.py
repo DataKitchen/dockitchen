@@ -225,12 +225,13 @@ def changed(root: Path | str, paths: list) -> list[str]:
     return out
 
 
-def _generated(root) -> list[str]:
+def _generated(root, only: set[str] | None = None) -> list[str]:
     """The engine's generated files (library.generated: the Library page, its data.json and files.json) that are
-    tracked in `root`'s repo, as paths from its top. [] outside a workspace or when there are none."""
+    tracked in `root`'s repo, as paths from its top. With `only`, those of them and of the documents' canvas pages
+    (library.viewers) that it names. [] outside a workspace or when there are none."""
     try:
         from dockitchen import library
-        paths = library.generated()
+        paths = library.generated() + (library.viewers() if only is not None else [])
     except Exception:  # noqa: BLE001 - no workspace, no Library: nothing generated to put back
         return []
     top = _run(root, "rev-parse", "--show-toplevel").stdout.strip()
@@ -242,6 +243,8 @@ def _generated(root) -> list[str]:
             rel = (Path(f).parent.resolve() / Path(f).name).relative_to(Path(top).resolve()).as_posix()
         except ValueError:
             continue
+        if only is not None and rel not in only:
+            continue
         if _run(root, "ls-files", "--error-unmatch", "--", rel).returncode == 0:
             out.append(rel)
     return out
@@ -250,11 +253,10 @@ def _generated(root) -> list[str]:
 def drop_generated(root: Path | str, only: set[str] | None = None) -> list[str]:
     """Put the engine's generated files (_generated) that have local changes back to HEAD, so they never block a
     pull or a rebase: the next step command writes them again. `only`: just these (the ones the incoming commits
-    change). Never touches any other file. The paths put back."""
+    change), canvas pages included; without it those stay as they are, since a page put back to an old version would
+    look new (canvas_status goes by its date). Never touches any other file. The paths put back."""
     out = []
-    for rel in _generated(root):
-        if only is not None and rel not in only:
-            continue
+    for rel in _generated(root, only):
         if _run(root, "diff", "--quiet", "HEAD", "--", rel).returncode != 0:
             if _run(root, "checkout", "HEAD", "--", rel).returncode == 0:
                 out.append(rel)
@@ -298,6 +300,7 @@ def _pull(root, failed) -> None:
     f = _run(root, "fetch", up[0]) if up else _run(root, "fetch")
     if f.returncode != 0:
         raise SyncError(failed(f))
+    drop_generated(root, only=set(_lines(_run(root, "diff", "--name-only", "HEAD...@{u}"))))
     p = _run(root, "merge", "--ff-only", "@{u}")
     if p.returncode != 0:
         if not _diverged(root):
