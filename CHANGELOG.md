@@ -2,7 +2,7 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
-## Unreleased
+## 0.8.0 (2026-12-31)
 
 - Added: `dockitchen serve setup` sets up a team server in one command. It asks for the web address, the first admin,
   the documents' Git repo, the AI provider and Google sign-in, and checks each answer. Then it makes a deploy key,
@@ -19,6 +19,9 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Docs: "Start from the example" says how to open the example workspace on your own computer with no AI key, and the
   README and the install page link to it. Its steps now approve the example's check script before
   `dockitchen check-replay`, which refused to run it.
+- Fixed: running `dockitchen serve service install` with `sudo` as the docs said left files of root's in the server's
+  install, and its next upgrade stopped with "Permission denied". The commands in the docs no longer do, and
+  docs/server/upgrade.md says how to repair a server that has them.
 - Docs: a note under the walkthrough says that the Claude phone app can't connect to DocKitchen yet.
 
 ## 0.7.4 (2026-12-30)

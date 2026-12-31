@@ -111,13 +111,13 @@ For other commands on the host, such as `admin add`, give both files:
 Install one release, pinned, as the service account:
 
 ```sh
-sudo -u dockitchen -H uv tool install git+https://github.com/DataKitchen/dockitchen@v0.7.4
+sudo -u dockitchen -H uv tool install git+https://github.com/DataKitchen/dockitchen@v0.8.0
 sudo -u dockitchen -H /opt/dockitchen/home/.local/bin/dockitchen --version
 ```
 
 If the host cannot reach GitHub or PyPI, download the wheel elsewhere (from PyPI or the GitHub release), copy it
 over and install the file instead: `uv tool install ./dockitchen-0.5.3-py3-none-any.whl`. Add extras the same way when
-the server uses an API backend: `uv tool install "dockitchen[anthropic] @ git+https://github.com/DataKitchen/dockitchen@v0.7.4"`.
+the server uses an API backend: `uv tool install "dockitchen[anthropic] @ git+https://github.com/DataKitchen/dockitchen@v0.8.0"`.
 
 On an Intel Mac host, uv builds `cryptography` from source (it ships no ready-built package for Intel Macs), so the
 install takes a few minutes longer. If the build crashes, run the same command again; see
@@ -129,7 +129,7 @@ each its own virtualenv instead:
 ```sh
 sudo -u dockitchen -H uv venv /opt/dockitchen/venvs/team
 sudo -u dockitchen -H uv pip install --python /opt/dockitchen/venvs/team \
-  git+https://github.com/DataKitchen/dockitchen@v0.7.4
+  git+https://github.com/DataKitchen/dockitchen@v0.8.0
 ```
 
 ## Lay out the instance
@@ -258,7 +258,7 @@ and keep the extras you had. For Ghost:
 
 ```sh
 sudo -u dockitchen -H uv tool install --force \
-  "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.7.4" \
+  "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.8.0" \
   --with dockitchen-ghost
 ```
 
@@ -310,13 +310,16 @@ is in `signin.google_domain` can sign in with Google as the same account instead
 root with `--system` and the account the server runs as:
 
 ```text
-$ sudo /opt/dockitchen/home/.local/bin/dockitchen serve service install \
+$ sudo env PYTHONDONTWRITEBYTECODE=1 /opt/dockitchen/home/.local/bin/dockitchen serve service install \
     --config /opt/dockitchen/team/config.yaml --system --user dockitchen
 wrote /etc/systemd/system/dockitchen-team.service
 next:
   systemctl daemon-reload
   systemctl enable --now dockitchen-team.service
 ```
+
+`PYTHONDONTWRITEBYTECODE=1` keeps root from leaving files in the account's install that its next upgrade could not
+remove.
 
 The unit runs `<venv>/bin/dockitchen serve --config <file>` as `dockitchen`, reads `/etc/dockitchen/team.env`,
 restarts after a crash (not after a refusal, exit 2), and is hardened: the system is read only except the state folder,
@@ -348,7 +351,7 @@ Run the two printed commands, then check it:
 
 ```sh
 sudo journalctl -u dockitchen-team.service -n 20     # ends with: ready team 8080
-curl -s http://127.0.0.1:8080/api/version            # {"version":"0.7.4","instance":"team","draining":false}
+curl -s http://127.0.0.1:8080/api/version            # {"version":"0.8.0","instance":"team","draining":false}
 ```
 
 On macOS, run `dockitchen serve service install --config <file>` as the account itself. It writes

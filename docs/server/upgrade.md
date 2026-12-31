@@ -93,7 +93,7 @@ Reinstall the service unit after the install (step 3) and before the restart (st
 installed it with, then reload systemd:
 
 ```sh
-sudo /opt/dockitchen/home/.local/bin/dockitchen serve service install \
+sudo env PYTHONDONTWRITEBYTECODE=1 /opt/dockitchen/home/.local/bin/dockitchen serve service install \
     --config /opt/dockitchen/team/config.yaml --system --user dockitchen
 sudo systemctl daemon-reload
 ```
@@ -166,8 +166,15 @@ Note the archive's name it prints: it is your way back. See [Back up and restore
 Note the version you have now (`dockitchen --version`), then install the new one over it:
 
 ```sh
-sudo -u dockitchen -H uv tool install --force git+https://github.com/DataKitchen/dockitchen@v0.7.4
+sudo -u dockitchen -H uv tool install --force git+https://github.com/DataKitchen/dockitchen@v0.8.0
 sudo -u dockitchen -H /opt/dockitchen/home/.local/bin/dockitchen --version
+```
+
+If the install stops with `Permission denied`, an earlier `sudo ... serve service install` left root's files in the
+account's install. Give them back, then run the install again:
+
+```sh
+sudo chown -R dockitchen: /opt/dockitchen/home/.local
 ```
 
 With a virtualenv per instance, install into that one
@@ -176,7 +183,7 @@ had (`"dockitchen[anthropic] @ ..."`).
 
 Keep the plugins too. `uv tool install --force` installs only what it names, so a server with installed plugins
 needs a `--with` for each one, as when you added it:
-`uv tool install --force "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.7.4" --with <plugin>`.
+`uv tool install --force "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.8.0" --with <plugin>`.
 A virtualenv keeps its plugins when you upgrade DocKitchen in it. After the install, `dockitchen plugins --config
 /opt/dockitchen/team/config.yaml` should list each one as allowed. See
 [Install a plugin](../how-to/install-a-plugin.md#on-a-server).
