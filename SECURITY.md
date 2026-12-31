@@ -229,6 +229,14 @@ says where you can see the results.
 - Snyk Open Source checks the dependencies as well as OSV-Scanner (above). It reads `requirements.txt`, which lists
   every runtime package `uv.lock` pins, extras included, and tests it on each pull request that changes that file.
   Its database lists issues that OSV does not have, so the two can disagree.
+  We reviewed every package issue Snyk listed on 2026-12-31 and updated each package that had a fixed release.
+  Besides Pillow's (above), these stay open:
+  - LiteLLM (an optional extra), six issues with no fixed release: [20840174], [20257373], [17393719], [17393717],
+    [17391455] and [17391451]. All six are in the sign-in and permission checks of LiteLLM's proxy server. DocKitchen
+    does not run that server; it only calls the library's `completion` function.
+  - httpx, two issues whose fix is written but not released: [23352778] and [23352826]. A hostile server could use up
+    the memory of a program that calls it. DocKitchen reaches httpx only through LiteLLM, which calls the AI provider
+    you set up. We will update when the fix is released.
 - gitleaks scans the commits each pull request and push adds for leaked secrets, in `.github/workflows/ci.yml`.
 - [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/DataKitchen/dockitchen) scores the repository's
   practices every week and on each push to `main`; the README badge links to the latest result.
@@ -261,3 +269,12 @@ We reply to every security report within 14 days. The first reply says we have i
 take longer, and we tell you when it ships. Fixed vulnerabilities are named in the [changelog](CHANGELOG.md).
 
 DocKitchen has no stability promise before 1.0, and only the latest release is supported.
+
+[20840174]: https://security.snyk.io/vuln/SNYK-PYTHON-LITELLM-20840174
+[20257373]: https://security.snyk.io/vuln/SNYK-PYTHON-LITELLM-20257373
+[17393719]: https://security.snyk.io/vuln/SNYK-PYTHON-LITELLM-17393719
+[17393717]: https://security.snyk.io/vuln/SNYK-PYTHON-LITELLM-17393717
+[17391455]: https://security.snyk.io/vuln/SNYK-PYTHON-LITELLM-17391455
+[17391451]: https://security.snyk.io/vuln/SNYK-PYTHON-LITELLM-17391451
+[23352778]: https://security.snyk.io/vuln/SNYK-PYTHON-HTTPX-23352778
+[23352826]: https://security.snyk.io/vuln/SNYK-PYTHON-HTTPX-23352826
