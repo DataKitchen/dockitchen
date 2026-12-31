@@ -2,6 +2,7 @@
 .ac .sk-page { max-width: 920px; margin: 0 auto; }
 .ac .sk-page .ph h1 { font-size: 24px; }
 .ac .sk-page .sk-intro { font-size: 15px; color: var(--muted); }
+.ac .sk-page .sk-more { margin: 4px 0 0; color: var(--muted); }
 .ac .sk-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 16px; }
 .ac .sk-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 18px 18px 16px; border: 1px solid var(--line);
   border-radius: 12px; background: var(--surface); }

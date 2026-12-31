@@ -143,6 +143,9 @@ def test_setup_redirects_every_page_until_set(page, laptop_url):
         setup_screen(page)
     assert page.locator("#main h1").inner_text() == "Connect an AI model"
     assert page.locator("#main .sk-intro").inner_text() == "DocKitchen writes with an AI model. Pick the one you have a key for."
+    more = page.locator("#main .sk-more a").evaluate_all("as => as.map(a => [a.getAttribute('href'), a.target, a.rel])")
+    docs = "https://datakitchen.github.io/dockitchen/"          # the demo and the docs, for someone with no key yet
+    assert more == [[docs, "_blank", "noopener noreferrer"], [docs + "how-to/use-the-app/", "_blank", "noopener noreferrer"]]
     page.click('#navtabs a[data-tab="documents"]', force=True)        # in-app links come back too
     page.wait_for_url(re.compile(r"/setup$"))
 

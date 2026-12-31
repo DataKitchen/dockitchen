@@ -1,7 +1,7 @@
 /* The key screen (0.5.3 Task 9): /setup, on a laptop-mode server until a model is chosen (core.js sends every page
    route here while /api/workspace says `setup`). One card per provider from GET /api/setup: its label, the one
    sentence on making a key, a link to the provider's page for a key and one to its help page (new tab, no opener), a
-   password box and Save. Claude Code has its own card when it is installed. Save posts the key once; the server checks
+   password box and Save. Under the heading, for someone with no key yet, links to the demo and the docs. Claude Code has its own card when it is installed. Save posts the key once; the server checks
    it with the provider and answers in plain words. On success the box is emptied and the page goes on.
 
    The key is read from the box only when Save is pressed and lives in nothing but that one request: never in
@@ -15,10 +15,12 @@
   var CHECKING = 'Checking the key…', CHECKING_CODE = 'Checking Claude Code…';
   var Q = { n: 0 };       // the draw counter: a late answer to an old draw is dropped
 
+  var DOCS = 'https://datakitchen.github.io/dockitchen/';      // the docs home page opens with the demo
+
   function external(href, text, describedBy) {
     var a = el('a', 'sk-link', text);
     a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer';
-    a.setAttribute('aria-describedby', describedBy);        // "Get a key", described by the provider's name
+    if (describedBy) a.setAttribute('aria-describedby', describedBy);        // "Get a key", described by the provider's name
     return a;
   }
 
@@ -134,6 +136,9 @@
     var wrap = el('div', 'sk-page'), ph = el('div', 'ph'), h = el('div');
     h.append(el('h1', null, 'Connect an AI model'),
       el('p', 'sk-intro', 'DocKitchen writes with an AI model. Pick the one you have a key for.'));
+    var more = el('p', 'sk-more', 'No key yet? ');
+    more.append(external(DOCS, 'Watch the 90 second demo'), ' or ', external(DOCS + 'how-to/use-the-app/', 'read how it works'), '.');
+    h.append(more);
     ph.append(h);
     var holder = el('div', 'sk-body');
     holder.append(el('p', 'sub', 'Loading…'));

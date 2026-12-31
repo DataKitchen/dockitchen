@@ -8,6 +8,7 @@ command, paste an AI key, and you are writing your first page. No server to set 
 - A Mac, a Windows PC, or a Linux computer.
 - An AI key from Anthropic, OpenAI or Google Gemini, or Claude Code already signed in on this computer.
   DocKitchen asks for the key the first time it opens. It checks the key with one small call before it keeps it.
+  No key yet? You can [look at the finished example](start-from-the-example.md) without one.
 
 You do not need Python: the install line brings it. On a Mac and on Windows it brings Git too. On Linux it uses
 your system's Git (see below).
@@ -43,7 +44,7 @@ reply within 14 days.
 
 ## 1. Run the install line
 
-Have your AI key ready first, or sign in to Claude Code on this computer. DocKitchen does not run without one.
+Have your AI key ready first, or sign in to Claude Code on this computer. DocKitchen does not write without one.
 
 Open a terminal and paste the line for your computer.
 

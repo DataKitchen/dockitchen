@@ -73,8 +73,11 @@ you make one.
    own with `dockitchen init <folder>`.
 2. `cd ~/example-site && dockitchen doctor`.
 3. `dockitchen status <doc>` on each document shows its steps and what is current.
-4. `dockitchen check-replay` replays the recorded runs with no model and tells you whether they still match.
-5. Start the app (above) and look at the three documents there.
+4. The example has a check script of its own, and code asks before it runs. Read it and approve it with
+   `dockitchen trust approve org/dockitchen-labs/skills/writing-editor/check.py`. Then `dockitchen check-replay`
+   replays the recorded runs with no model and tells you whether they still match.
+5. Start the app and look at the three documents there: see
+   [On your own computer](start-from-the-example.md#on-your-own-computer).
 6. `git log` shows every step as a commit: that is the history of the work.
 
 Running `dockitchen` with no workspace yet offers the same clone, writes the config above for it, and starts
