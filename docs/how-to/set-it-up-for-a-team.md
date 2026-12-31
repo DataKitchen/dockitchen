@@ -22,20 +22,23 @@ An admin does these once. They need a Linux or macOS host, and the details are i
 
 1. **Pick a machine.** A small Linux host or a Mac that stays on. It needs `git`, and a host name with a TLS
    certificate if people will open it from outside the office network.
-2. **Install DocKitchen on it.** As the account the server will run as:
+2. **Make the shared repo.** Make an empty repo on GitHub or GitLab. Either move your laptop workspace into it
+   (in `~/DocKitchen/workspace`, run `git remote add origin <url>` and `git push -u origin main`; see
+   [Connect a GitHub or GitLab repo](connect-a-repo.md)), or leave it empty: setup
+   (the next step) puts the starter kit in it.
+3. **Install DocKitchen on it and run setup.** As the account the server will run as:
 
    ```sh
    uv tool install "dockitchen[anthropic,litellm]"
+   dockitchen serve setup
    ```
 
-3. **Make the shared repo.** Make an empty repo on GitHub or GitLab. Either move your laptop workspace into it
-   (in `~/DocKitchen/workspace`, run `git remote add origin <url>` and `git push -u origin main`; see
-   [Connect a GitHub or GitLab repo](connect-a-repo.md)), or start fresh with `dockitchen init`
-   (see [Set up and share a workspace](workspaces.md)).
-4. **Write the server's configuration.** There is no command for it: you write `config.yaml` by hand, with the
-   workspace, the public address and the first admin. [Install a server](../server/install.md) has an example and
-   every key.
-5. **Sign in as the first admin.** Open the server's address and sign in with the address listed under `admins:`.
+   It asks for the web address, the first admin, the shared repo and the AI key, writes the server's files,
+   and prints the few commands left to start it.
+   [Set it up with one command](../server/install.md#set-it-up-with-one-command) shows it on Linux.
+4. **Start it, with HTTPS in front.** Run the commands setup printed: they install the service and put nginx in
+   front. [Install a server](../server/install.md) explains each part, and lists every setting.
+5. **Sign in as the first admin.** Open the server's address and sign in with the email you gave setup.
 6. **Invite people.** People ask to join, or you approve them, and you decide who is an admin. See
    [People and roles](../server/people.md).
 7. **Set models and budgets.** The server holds the model credential, so nobody needs their own. See

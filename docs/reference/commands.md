@@ -1170,7 +1170,7 @@ finished during the job).
 ### `dockitchen serve`
 
 `dockitchen serve --config FILE [--single-user] [--state-dir DIR] [--bind HOST] [--database-url URL] [--tls-cert FILE
---tls-key FILE] [--trusted-proxy IP]` runs the DocKitchen server for one instance: the web app (the app) and the MCP
+--tls-key FILE] [--trusted-proxy IP] [--env-file FILE]` runs the DocKitchen server for one instance: the web app (the app) and the MCP
 for AI tools, on one port, for the workspace its config names. It replaces `dockitchen app` and the stdio
 `dockitchen mcp`, which are retired: each prints that `dockitchen serve --single-user` replaced it and exits 2.
 
@@ -1186,7 +1186,8 @@ port: 8765
 `--single-user` is one person, on 127.0.0.1 only, over plain http. Without it the server is for a team and needs a
 `public_url` (https unless it is loopback), and TLS (`--tls-cert`, `--tls-key`) or a reverse proxy (`--trusted-proxy`)
 to listen on any other address. Settings can also come from `DOCKITCHEN_SERVER_<NAME>` variables
-(`DOCKITCHEN_SERVER_PORT=8766`).
+(`DOCKITCHEN_SERVER_PORT=8766`). `--env-file FILE` (0.8) reads secrets and other variables from a file, one `KEY=value`
+per line, before the config is checked; they win over the ones in your shell. It works with every `serve` command.
 
 On its first start it asks on the terminal for the owner account (email, name, password, typed twice); with no
 terminal, make it first with `dockitchen serve --config FILE admin add <email> --password-stdin`, or the server exits 2.
@@ -1217,14 +1218,38 @@ with OAuth in the browser, or sends a personal access token (made on the app's T
 [MCP tools reference](mcp-tools.md), [Start, review and publish in the web app](../how-to/use-the-app.md) for the app,
 and [Two instances on one host](../server/install.md#two-instances-on-one-host).
 
+### `dockitchen serve setup`
+
+`dockitchen serve setup [--dir DIR] [--instance NAME] [--port PORT] [--url URL] [--admin-email EMAIL] [--admin-name NAME]
+[--password-stdin] [--repo ADDRESS] [--git-email EMAIL] [--provider NAME] [--no-key-check] [--google-domain DOMAIN]
+[--non-interactive]` sets up a team server on a Linux or macOS host (0.8). Run it as the account the server will run as;
+it refuses root. It asks for what the flags leave out, checks each answer, writes `config.yaml`, `server.env` (the
+secrets, mode 0600), `nginx.conf`, the workspace and the state folder in DIR (`~/dockitchen-server/<instance>`), makes
+the first admin, and prints the commands that start the server. It starts nothing itself.
+
+- `--repo` is an empty repo (it gets the starter kit) or a DocKitchen workspace (cloned as it is). For an SSH address
+  setup makes a deploy key in DIR and shows its public half. Without `--repo` the documents are on this host alone.
+- `--provider` is `anthropic`, `openai`, `gemini` or `claude-code`. Its key is tried once before it is kept;
+  `--no-key-check` skips that.
+- With no terminal, or with `--non-interactive` or `--password-stdin`, it asks nothing and a missing answer exits 2.
+  Secrets are never flags: the password comes from stdin, and the rest from the environment (`ANTHROPIC_API_KEY`,
+  `OPENAI_API_KEY`, `GEMINI_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`; `DOCKITCHEN_GOOGLE_CLIENT_ID` and
+  `DOCKITCHEN_GOOGLE_CLIENT_SECRET`).
+- `config.yaml` is written last. A setup that stopped half way can be run again; with a `config.yaml` in DIR it exits 2
+  and changes nothing.
+
+See [Set it up with one command](../server/install.md#set-it-up-with-one-command).
+
 ### `dockitchen serve service install`
 
-`dockitchen serve service install --config FILE [--venv DIR] [--system --user ACCOUNT]` keeps an instance running: a
+`dockitchen serve service install --config FILE [--env-file FILE] [--venv DIR] [--system --user ACCOUNT]` keeps an instance running: a
 launchd agent in `~/Library/LaunchAgents` on macOS, or a systemd user unit
 (`~/.config/systemd/user/dockitchen-<instance>.service`) on Linux, whose command is
 `<venv>/bin/dockitchen serve --config FILE`. `--system --user ACCOUNT` writes a system unit that runs as that account
 instead (as root). One unit per instance: it refuses a port another installed instance uses (naming it) and an
-instance name already installed with another config. It prints the commands that start the unit.
+instance name already installed with another config. It prints the commands that start the unit. `--env-file FILE` (0.8)
+is the instance's secrets file, which the unit names and never copies; without it a system unit reads
+`/etc/dockitchen/<instance>.env`.
 
 ### `dockitchen serve backup`
 
