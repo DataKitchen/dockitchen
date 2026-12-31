@@ -65,6 +65,13 @@ def generated() -> list[Path]:
     return [out / n for n in GENERATED] + pics
 
 
+def viewers() -> list[Path]:
+    """Every document's canvas page (`<doc>/flow/` data.json, files.json and index.html). The engine writes a
+    document's own after its step, and any older than the code (canvas_status), so after an upgrade the first step
+    command rewrites them all; each is committed by its document's next step."""
+    return [f for n in GENERATED for f in sorted(_docs().glob(f"*/flow/{n}")) if not f.is_symlink()]
+
+
 _OUT_FILES = {"PENDING": "PENDING",          # local: the built page differs from the last one published (gitignored)
               "PUBLISHED": "published.sha",  # local: signature of the last published build (gitignored)
               "DELETED": "deleted.json"}     # committed: documents removed since they were listed (cards hidden)

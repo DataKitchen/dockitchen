@@ -174,6 +174,12 @@ def _specs(cmd: str, top: Path, own: list[Path], docs: list[str]) -> list[str]:
     return out
 
 
+def _viewers(top: Path) -> set[str]:
+    """The documents' canvas pages (library.viewers), as git names them from `top`."""
+    from dockitchen import library
+    return set(_rel(top, library.viewers()))
+
+
 def _start_sync(cmd: str, args: argparse.Namespace) -> None:
     """The outermost command under auto-sync: refuse (BadInput, nothing run) when its own paths already have
     uncommitted changes, then pull. Sets `_sync` for `after`; manual, nested or outside git: `_sync` stays None."""
@@ -192,7 +198,8 @@ def _start_sync(cmd: str, args: argparse.Namespace) -> None:
     docs = STEP_MAKING[cmd](args)
     own = own_paths(cmd, args, docs, top)
     with gitsync.lock(top):         # the check and the pull only: the lock is never held across the command's run
-        dirty = gitsync.changed(top, _specs(cmd, top, own, docs))
+        pages = _viewers(top)       # the engine rewrote them (after an upgrade: all of them); this commit takes them
+        dirty = [f for f in gitsync.changed(top, _specs(cmd, top, own, docs)) if f not in pages]
         if dirty:
             raise BadInput(_dirty_message(dirty, own, top))
         try:

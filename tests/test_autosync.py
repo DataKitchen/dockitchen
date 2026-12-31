@@ -7,6 +7,7 @@ DOCKITCHEN_SYNC=manual) commit nothing of their own. `dockitchen commit` with no
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -579,6 +580,63 @@ def test_library_rebuild_upstream_during_the_command(capsys, lib_ws, tmp_path, m
     assert json.loads(out)["pushed"] is True
     assert subjects(ws["origin"], 2) == ["DocKitchen: add demo (step s003)", "Republish the Library"]
     assert git(ws["root"], "status", "--porcelain", "--", ":!state") == ""
+
+
+def _after_an_upgrade(ws) -> None:
+    """Every document's canvas page is from the release before: older than the code, and not what it writes now."""
+    for f in sorted(ws["docs"].glob("*/flow/*")):
+        f.write_text(f.read_text() + "\n")
+    git(ws["root"], "commit", "-qam", "Pages the last release wrote")
+    git(ws["root"], "push", "-q")
+    for f in ws["docs"].glob("*/flow/*"):
+        os.utime(f, (1_000_000_000, 1_000_000_000))
+
+
+def test_the_first_command_after_an_upgrade_does_not_block_the_other_documents(capsys, ws):
+    """The first step command after an upgrade rewrites every document's canvas page; the next one on another document
+    refused with "not committed", in the web app too, where nobody can commit (0.8.0)."""
+    drafted(capsys, ws)
+    _after_an_upgrade(ws)
+    code, out, err = call(capsys, ws, "new", "other", "--template", "post", "--input", "title=Another")
+    assert code == 0, out + err
+    assert git(ws["root"], "status", "--porcelain", "--", "docs/demo/flow"), "the old page was not rewritten"
+    code, out, err = call(capsys, ws, "add", "demo", "revise", "--body", "Add a link.")
+    assert code == 0, out + err
+    assert git(ws["root"], "status", "--porcelain") == ""       # its own commit took its pages
+    (ws["docs"] / "demo" / "flow" / "index.html").write_text("stale")
+    (ws["docs"] / "demo" / "mine.txt").write_text("x\n")       # a person's file still stops it, and is named alone
+    code, out, err = call(capsys, ws, "add", "demo", "revise", "--body", "No.", "--json")
+    assert code == 2 and json.loads(out)["error"].startswith("docs/demo/mine.txt is not committed;"), out
+
+
+def test_rewritten_canvas_pages_never_block_the_pull(capsys, ws, tmp_path):
+    """Another clone commits a step on demo while demo's rewritten pages are uncommitted here."""
+    drafted(capsys, ws)
+    _after_an_upgrade(ws)
+    code, out, err = call(capsys, ws, "new", "other", "--template", "post", "--input", "title=Another")
+    assert code == 0, out + err
+    a = clone(ws, tmp_path, "a")
+    (a / "docs" / "demo" / "flow" / "data.json").write_text("{}")
+    git(a, "commit", "-qam", "A step on demo elsewhere")
+    git(a, "push", "-q")
+    code, out, err = call(capsys, ws, "add", "other", "draft", "--body", "Draft it.")
+    assert code == 0, out + err
+    assert "A step on demo elsewhere" in subjects(ws["origin"], 3)
+
+
+def test_a_canvas_page_is_the_same_each_time_it_is_built(ws, capsys, monkeypatch):
+    """Its files.json followed a set's order, which changes with every process."""
+    from dockitchen import flow_canvas
+    drafted(capsys, ws)
+    folder = ws["docs"] / "demo" / "images"
+    folder.mkdir(exist_ok=True)
+    names = [f"images/{c}.png" for c in "hcafbegd"]
+    for n in names:
+        (ws["docs"] / "demo" / n).write_bytes(b"x")
+    real = flow_canvas.build
+    monkeypatch.setattr(flow_canvas, "build", lambda d: {**real(d), "x": " ".join(f"![]({n})" for n in names)})
+    out = flow_canvas.build_canvas("demo")
+    assert list(json.loads((out / "files.json").read_text())) == ["data.json", *sorted(names)]
 
 
 def test_refusal_names_files_and_folders(capsys, ws):

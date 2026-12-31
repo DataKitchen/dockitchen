@@ -2,6 +2,14 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## 0.8.1 (2026-12-31)
+
+- Fixed: after an upgrade, the first step on any document rewrote the canvas pages of every document, and then each
+  edit to another document stopped with "... are not committed". It happened in a workspace with `git: {sync: auto}`
+  whose repo holds the `flow/` folders. The pages no longer stop an edit or a pull, and the next step on a document
+  commits its own. Your own uncommitted files still stop it.
+- Fixed: a canvas page's `files.json` listed the images in a different order each time it was written.
+
 ## 0.8.0 (2026-12-31)
 
 - Added: `dockitchen serve setup` sets up a team server in one command. It asks for the web address, the first admin,
