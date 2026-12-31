@@ -138,7 +138,7 @@ def test_waiting_for_you_list_and_accept_opens_the_card(two, browser):  # noqa: 
     assert heads[:5] == ["Post", "Asked by", "Asked", "Publishes to", "Due"]
     cells = b.locator(".hr-waitlist tbody tr td").all_inner_texts()
     assert "Check the numbers, please." in cells[0]
-    assert cells[1] == "Owner" and cells[2].startswith("Today, ") and cells[3] == "Page" and cells[4] == "31 Dec"
+    assert cells[1] == "Owner" and cells[2].startswith("Today, ") and cells[3] == "Page" and cells[4] == "31 Dec 2099"
     version = two.review(two.bea)["version"]
     b.locator(".hr-waitlist a", has_text="Review").click()
     b.locator('[data-f="hr-accept"]').click()
