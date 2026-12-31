@@ -6,6 +6,9 @@ Hand five people the same AI and you get five voices. DocKitchen gives your team
 
 ![An 89 second walkthrough of DocKitchen: rough notes become a draft, three AI reviewers make 21 points, a person switches points on or off and rebuilds, the changes are marked, the full page is read on screen, then published and shown in the documents list. Last, a woman outside talks on her smartphone and Claude Code drafts the next page over MCP, with a hero image](images/demo.webp)
 
+The phone scene shows where this is going: the Claude phone app can't connect to DocKitchen yet. Today, use the web app
+in a browser, or Claude Code on a computer.
+
 Your hundredth page should sound like your first, even when a different person and a different chat wrote each one.
 That's what DocKitchen is for. The AI does the reading. A person makes the call. [Why we built it](explanation/why-we-built-it.md).
 
@@ -17,6 +20,8 @@ How it fits together:
 
 - [Install DocKitchen on your laptop](how-to/install-on-your-laptop.md): one line in a terminal, then
   `dockitchen start`
+- [Start from the example workspace](how-to/start-from-the-example.md): look at three finished documents, with no AI
+  key
 - [Install a plugin](how-to/install-a-plugin.md): Ghost and other pip plugins, with uv, pipx or pip, and on a
   server; and packs
 - [Get help](how-to/get-help.md): where to look, where to ask, and how to report a bug
@@ -30,7 +35,6 @@ Start here if your team has a DocKitchen server.
 - [Use it from Claude Code](how-to/use-it-from-ai-tools.md)
 - [Comment on a document and claim it](how-to/comment-and-claim.md)
 - [Ask for a human review before publishing](how-to/ask-for-a-human-review.md)
-- [Start from the example workspace](how-to/start-from-the-example.md)
 - [Set it up for a team](how-to/set-it-up-for-a-team.md)
 - [Connect a GitHub or GitLab repo](how-to/connect-a-repo.md)
 

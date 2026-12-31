@@ -14,6 +14,9 @@ Hand five people the same AI and you get five voices. DocKitchen gives your team
 
 ![An 89 second walkthrough of DocKitchen: rough notes become a draft, three AI reviewers make 21 points, a person switches points on or off and rebuilds, the changes are marked, the full page is read on screen, then published and shown in the documents list. Last, a woman outside talks on her smartphone and Claude Code drafts the next page over MCP, with a hero image](https://raw.githubusercontent.com/DataKitchen/dockitchen/main/docs/images/demo.webp)
 
+The phone scene shows where this is going: the Claude phone app can't connect to DocKitchen yet. Today, use the web app
+in a browser, or Claude Code on a computer.
+
 Your hundredth page should sound like your first, even when a different person and a different chat wrote each one.
 That's what DocKitchen is for. The AI does the reading. A person makes the call.
 
@@ -37,7 +40,9 @@ set of checks for a whole team writing with AI.
 ## Try it in five minutes
 
 You need an AI key from Anthropic, OpenAI or Google Gemini, or Claude Code signed in on this computer. DocKitchen
-does not run without one.
+does not write without one. No key yet? [Look at the finished
+example](https://datakitchen.github.io/dockitchen/how-to/start-from-the-example/) first: it opens on your computer with
+no key.
 
 Open a terminal and paste one line.
 

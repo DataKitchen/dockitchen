@@ -16,8 +16,8 @@ Open **Settings** and follow **Browse packs** (or go to `/settings/packs/browse`
    is added.
 5. **Add** takes you to the Packs page, which shows the preview again and asks for your yes.
 
-When nothing is found, the page says so and points at [sharing a pack](share-a-pack.md). The public index starts
-empty, so early on that is the message you see: the first packs are yours to share.
+When nothing is found, the page says so and points at [sharing a pack](share-a-pack.md). The public index is still
+small, so a search can easily come up empty: leave the box empty to see everything in it.
 
 A plugin shows its `pip install` command instead: a person installs code on purpose, and a server runs it only if
 its config allows it.

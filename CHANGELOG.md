@@ -2,6 +2,14 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## Unreleased
+
+- Added: the "Connect an AI model" screen links to the demo and to the docs, for someone who has no key yet.
+- Docs: "Start from the example" says how to open the example workspace on your own computer with no AI key, and the
+  README and the install page link to it. Its steps now approve the example's check script before
+  `dockitchen check-replay`, which refused to run it.
+- Docs: a note under the walkthrough says that the Claude phone app can't connect to DocKitchen yet.
+
 ## 0.7.4 (2026-12-30)
 
 - Fixed: while a job wrote new versions of a document, the canvas's open panel could close and stay closed after the
@@ -78,7 +86,6 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Changed: `request_review` and `request_publish` settings take texts, numbers and true/false. A number or true/false
   is stored as text (`3` as "3", false as "false"). 0.7.2 took them for `request_review` only; anything else is refused.
 - Fixed: `scripts/bump_version.py` writes LF line endings on Windows too; it wrote CRLF there.
-  runs: `revert` takes at most 200 paragraphs, and `request_publish` settings must be texts.
 - Fixed: on Windows, the New page's helper (questions, angles, template suggestions) could stop with "There is no
   helper job" while its job was running: a status poll that came as the worker rewrote the job's record read it as
   missing. It now tries again, as the rest of the job code does.
