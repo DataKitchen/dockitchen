@@ -2,6 +2,14 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## Unreleased
+
+- Security: updated the packages Snyk flagged that have a fixed release: FastAPI (0.163.2), Starlette, python-multipart,
+  PyYAML, httpx2 and LiteLLM (an optional extra). Among them is a Starlette fix for crafted form requests that can tie
+  up a server.
+- Changed: SECURITY.md says that Snyk checks the dependencies too, and lists the package issues that stay open and why.
+- Security: the server turns off the telemetry support that newer FastAPI versions have.
+
 ## 0.7.4 (2026-12-30)
 
 - Fixed: while a job wrote new versions of a document, the canvas's open panel could close and stay closed after the

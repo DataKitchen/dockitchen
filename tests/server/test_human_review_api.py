@@ -45,7 +45,7 @@ class Two:
 
     def ask(self, **extra):
         return post(self.owner, f"/api/docs/{DOC}/human-review", {"reviewer": self.bea_id, "to": "page",
-                                                                  "due": "2026-12-31", **extra})
+                                                                  "due": "2099-12-31", **extra})
 
     def publish(self, who=None, notes: str = ""):
         who = who or self.owner

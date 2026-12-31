@@ -241,6 +241,9 @@ SSL_CIPHERS = ("ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
                "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:"
                "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:"
                "DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384")
+# FastAPI can record requests and errors with OpenTelemetry, and export them when FASTAPI_OTEL_AUTO_CONFIGURE is set.
+# DocKitchen sends no telemetry (SECURITY.md), so every part is off, whatever the environment says.
+NO_TELEMETRY = {"tracing": False, "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False}
 GRACEFUL_SHUTDOWN_S = 10    # open SSE streams (MCP, live updates) would otherwise hold a shutdown forever
 # How long a stop under systemd waits for running jobs to end before it stops them (0.7.1, stops_jobs, Executor.stop_jobs):
 # a stopped job runs again from the start on the next start, unless it had committed. A second SIGTERM stops them at
@@ -307,7 +310,7 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
                 executor.stop_jobs(wait, deadline=deadline)
 
     app = FastAPI(title="DocKitchen", version=__version__, docs_url=None, redoc_url=None, openapi_url=None,
-                  lifespan=lifespan, dependencies=[Depends(gate.require_csrf)])
+                  lifespan=lifespan, dependencies=[Depends(gate.require_csrf)], telemetry=NO_TELEMETRY)
     app.state.cfg = cfg
     app.state.executor = executor
     app.state.keys = keys
