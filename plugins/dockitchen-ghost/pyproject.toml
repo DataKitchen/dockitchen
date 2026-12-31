@@ -9,7 +9,7 @@ authors = [{ name = "DocKitchen contributors" }]
 keywords = ["dockitchen", "ghost", "publishing"]
 # It needs DocKitchen 0.7 (the destination base, dockitchen.publishers.service, and the recorded-HTTP helper).
 # Released on its own: a tag ghost-v<version> publishes it to PyPI (.github/workflows/release-ghost.yml).
-dependencies = ["dockitchen>=0.7"]
+dependencies = ["dockitchen>=0.8"]
 
 [project.urls]
 Source = "https://github.com/DataKitchen/dockitchen/tree/main/plugins/dockitchen-ghost"

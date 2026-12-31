@@ -629,7 +629,9 @@ def next_steps(a: Answers) -> str:
     out = [f"The server's files are in {a.root}. Nothing is running yet. What is left:", ""]
     if service._kind() == "systemd":
         out += ["1. Start it, as a user who can sudo:",
-                f"     sudo {install} --system --user {getpass.getuser()}",
+                # Python run as root would leave root's .pyc files in this account's install, and its next upgrade
+                # could not remove them
+                f"     sudo env PYTHONDONTWRITEBYTECODE=1 {install} --system --user {getpass.getuser()}",
                 "     sudo systemctl daemon-reload",
                 f"     sudo systemctl enable --now {unit}",
                 "2. Put nginx with a certificate in front (certbot is one way to get it):",
