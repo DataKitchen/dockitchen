@@ -225,8 +225,10 @@ says where you can see the results.
   the reason, and a real one is fixed. In 0.7.3 that fixed open redirects on the sign-in, sign-out and consent pages,
   placeholder injection on the sign-in and consent pages, and leak-scan patterns that ran slowly on long lines (see
   the [changelog](CHANGELOG.md)). On 0.7.3 (2026-12-30) Snyk Code reports no high or medium findings; 8 findings are
-  marked as false positives, each with its reason. The dependencies are checked by OSV-Scanner (above); Snyk does
-  not read them yet.
+  marked as false positives, each with its reason.
+- Snyk Open Source checks the dependencies as well as OSV-Scanner (above). It reads `requirements.txt`, which lists
+  every runtime package `uv.lock` pins, extras included, and tests it on each pull request that changes that file.
+  Its database lists issues that OSV does not have, so the two can disagree.
 - gitleaks scans the commits each pull request and push adds for leaked secrets, in `.github/workflows/ci.yml`.
 - [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/DataKitchen/dockitchen) scores the repository's
   practices every week and on each push to `main`; the README badge links to the latest result.
