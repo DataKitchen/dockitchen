@@ -311,6 +311,18 @@ def test_nginx_is_the_docs_example_filled_in(tmp_path):
     assert lines(ours) == lines(shown)
 
 
+def test_the_sudo_command_leaves_no_files_of_roots_in_the_install(tmp_path, monkeypatch):
+    """Root's .pyc files in the account's install stopped its next upgrade with "Permission denied" (0.7.2, 0.8)."""
+    a = setup.Answers(root=tmp_path / "team", instance="team", port=8080, url="https://dk.example.com",
+                      email="ana@example.com", name="Ana", password=PASSWORD, repo=None, git_email="ana@example.com",
+                      provider="anthropic", google_domain=None, secrets={})
+    monkeypatch.setattr(service, "_kind", lambda: "systemd")
+    line = next(s for s in setup.next_steps(a).splitlines() if "service install" in s)
+    assert line.strip().startswith("sudo env PYTHONDONTWRITEBYTECODE=1 /") and " --system --user " in line
+    monkeypatch.setattr(service, "_kind", lambda: "launchd")
+    assert "sudo env" not in setup.next_steps(a)
+
+
 def test_two_instances_share_no_nginx_name(tmp_path):
     a, b = (setup.nginx_text(_answers(tmp_path, n)) for n in ("team", "lab-2"))
     assert "log_format dockitchen_team " in a and "log_format dockitchen_lab_2 " in b
